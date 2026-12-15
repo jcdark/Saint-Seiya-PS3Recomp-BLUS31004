@@ -2,13 +2,15 @@
  * ps3recomp - cellSpursJq HLE implementation
  *
  * SPURS Job Queue — manages job submission and tracking.
- * Jobs are accepted and immediately marked as complete (no SPU execution).
- * This satisfies games that check for job completion but don't depend
- * on SPU side effects.
+ * Cada push carrega um CellSpursJobHeader cujo eaBinary aponta para o job
+ * binary liftado do titulo: o job e executado de verdade (sincrono, na
+ * thread do push) via spu_workload_dispatch_job, e em seguida marcado como
+ * completo para o Wait/TryWait do modulo.
  */
 
 #include "cellSpursJq.h"
-#include "../../runtime/ppu/ppu_memory.h"   /* GUEST_PTR, vm_write*: guest EA -> host pointer */
+#include "../../runtime/ppu/ppu_memory.h"   /* GUEST_PTR, vm_write e vm_read: EA -> host */
+#include "../../runtime/spu/spu_workload.h" /* spu_workload_dispatch_job, spu_elf_image_size */
 #include <stdio.h>
 #include <string.h>
 
@@ -103,7 +105,11 @@ s32 cellSpursCreateJobQueue(void* spurs, CellSpursJobQueue* jq,
 
     memset(&s_queues[slot], 0, sizeof(JqState));
     s_queues[slot].in_use = 1;
-    s_queues[slot].maxJobs = attr->maxJobs;
+    /* O layout do atributo do jogo pode divergir do nosso; maxJobs=0 travaria
+     * todo push com QUEUE_FULL. Default generico nesse caso. */
+    s_queues[slot].maxJobs = attr->maxJobs ? attr->maxJobs : (u32)CELL_SPURS_JQ_MAX_JOBS;
+    printf("[cellSpursJq] CreateJobQueue: slot=%d maxJobs(attr)=%u -> %u\n",
+           slot, attr->maxJobs, s_queues[slot].maxJobs);
     s_queues[slot].jobCount = 0;
     s_queues[slot].nextJobId = 1;
     s_queues[slot].submitCount = 0;
@@ -269,5 +275,86 @@ s32 cellSpursJobQueueGetCount(CellSpursJobQueue* jq, u32* count)
 s32 cellSpursJobQueueSemaphoreTryAcquire(CellSpursJobQueue* jq)
 {
     (void)jq;
+    return CELL_OK;
+}
+
+/* ------------------------------------------------------------------------
+ * Variantes importadas pelo BLUS31004: o CRI Server Manager usa Job Queue
+ * logo no boot (log: [hle] UNRESOLVED NID 0x983BE7FC/0xCF89F218/0xC39173A4/
+ * 0xFACB3CED). O body do push e um CellSpursJobHeader real (SDK
+ * job_descriptor.h) cujo eaBinary aponta para jobchain binaries crus
+ * embutidos no EBOOT (0x113B700/0x1153E80/0x1150000 confirmados no boot 14,
+ * tamanhos no sizeBinary u16 @0x08). O trabalho e real (CRI decripta/
+ * decomprime): le o descriptor, procura o binario no registry de workloads
+ * liftados e executa SINCRONAMENTE na thread do push -- um jobchain roda ate
+ * acabar e volta ao manager, e a ordem de push e a ordem do chain.
+ * Os binarios nao liftados sao dumpados pelo proprio runtime
+ * (SPU_DUMP_MISS=<dir>) para o ciclo wrap->lift->registro.
+ * O jogo cria o port sem Port2Create (slot_em_port=0): aceita incondicional
+ * e o Sync dele e incondicional, igual antes; o bookkeeping interno do
+ * modulo continua marcando cada job como completo no momento do push.
+ * ---------------------------------------------------------------------- */
+static s32 jq_log_push(const char* quem, CellSpursJobQueuePort* port_ea,
+                       const void* jobBody, u32 jobSize)
+{
+    const u32* slot = GUEST_PTR(port_ea, const u32*);
+    u32 valor = slot ? *slot : 0xFFFFFFFFu;
+
+    static unsigned long long push_n = 0, run_n = 0;
+    ++push_n;
+
+    u32 body_ea = (u32)(uintptr_t)jobBody;
+    if (body_ea && jobSize >= 0x10) {
+        u32 ea_hi    = vm_read32(body_ea);              /* u64 eaBinary: word alto */
+        u32 ea_bin   = vm_read32(body_ea + 4) & ~1u;    /* word baixo; bit 0 = cache-inhibit */
+        u32 size_bin = ((u32)vm_read16(body_ea + 8)) << 4; /* u16 sizeBinary, bytes>>4 */
+        if (ea_hi == 0 && ea_bin >= 0x10000 && ea_bin < 0x2000000 &&
+            size_bin >= 0x40 && size_bin <= 0x30000) {
+            const uint8_t* img = GUEST_PTR((const void*)(uintptr_t)ea_bin, const uint8_t*);
+            int rodou = spu_workload_dispatch_job(img, size_bin, body_ea, jobSize);
+            if (rodou) ++run_n;
+            if (push_n <= 24 || push_n % 4096 == 0)
+                printf("[cellSpursJq] %s port=%p slot=%u job=%08x bin=%08x+%u -> %s (push #%llu, rodados %llu)\n",
+                       quem, (const void*)(uintptr_t)port_ea, valor, body_ea,
+                       ea_bin, size_bin, rodou ? "EXECUTADO" : "nao liftado",
+                       push_n, run_n);
+            return CELL_OK;
+        }
+    }
+    if (push_n <= 24 || push_n % 4096 == 0)
+        printf("[cellSpursJq] %s port=%p slot=%u size=%u -> sem descriptor no body (push #%llu)\n",
+               quem, (const void*)(uintptr_t)port_ea, valor, jobSize, push_n);
+    return CELL_OK;
+}
+
+s32 _cellSpursCreateJobQueueWithJobDescriptorPool(void* spurs, CellSpursJobQueue* jq,
+                                                  const CellSpursJobQueueAttribute* attr,
+                                                  const void* jobDescriptorPool, u32 poolSize)
+{
+    (void)jobDescriptorPool; (void)poolSize;
+    /* buffer/bufferSize do CreateJobQueue sao ignorados pelo modulo */
+    s32 rc = cellSpursCreateJobQueue(spurs, jq, attr, 0, 0);
+    const u32* jqv = GUEST_PTR(jq, const u32*);
+    printf("[cellSpursJq] CreateJQWithPool spurs=%p jq_ea=%p slot_em_jq=%s -> rc=%d\n",
+           spurs, (const void*)(uintptr_t)jq, jqv ? "valido" : "nulo", (int)rc);
+    return rc;
+}
+
+s32 _cellSpursJobQueuePort2PushJobBody(CellSpursJobQueuePort* port, const void* jobBody,
+                                       u32 jobSize)
+{
+    return jq_log_push("PushJobBody", port, jobBody, jobSize);
+}
+
+s32 _cellSpursJobQueuePort2CopyPushJobBody(CellSpursJobQueuePort* port, const void* jobBody,
+                                           u32 jobSize, u32 copySize)
+{
+    (void)copySize; /* sem execucao em SPU, copiar ou nao e equivalente */
+    return jq_log_push("CopyPushJobBody", port, jobBody, jobSize);
+}
+
+s32 cellSpursJobQueuePort2Sync(CellSpursJobQueuePort* port)
+{
+    (void)port; /* todo job ja esta completo no momento do push */
     return CELL_OK;
 }

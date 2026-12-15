@@ -73,7 +73,23 @@ static void init_default_mappings(void)
         return;
     s_initialized = 1;
 
-    cellfs_add_path_mapping("/dev_hdd0/",  "gamedata/dev_hdd0/");
+    /* /dev_hdd0 tem de cair no MESMO lugar que a metade runtime do filesystem
+     * (ppu_fs.cpp/sys_fs): PS3_HDD0_ROOT se definido, senao o PS3_VFS_ROOT
+     * (prefixo removido, resto anexado a essa raiz). Sem isso as duas metades
+     * dividem o disco: o instalador do BLUS31004 grava resource.cpk.tmp pelo
+     * runtime em <vfs>/game/<id>/USRDIR/ e o rename pela lib procurava o
+     * arquivo em ./gamedata/dev_hdd0/... -> falhava -> o cpk final nunca
+     * existia e o titulo girava em loop de retry sem o pacote de recursos. */
+    {
+        const char* hdd0_root = getenv("PS3_HDD0_ROOT");
+        const char* vfs_root  = getenv("PS3_VFS_ROOT");
+        if (hdd0_root && *hdd0_root)
+            cellfs_add_path_mapping("/dev_hdd0/", hdd0_root);
+        else if (vfs_root && *vfs_root)
+            cellfs_add_path_mapping("/dev_hdd0/", vfs_root);
+        else
+            cellfs_add_path_mapping("/dev_hdd0/", "gamedata/dev_hdd0/");
+    }
     const char* disc_root = getenv("PS3_VFS_ROOT");
     cellfs_add_path_mapping("/dev_bdvd/",
                            disc_root && *disc_root ? disc_root : "gamedata/dev_bdvd/");
@@ -956,6 +972,9 @@ s32 cellFsMkdir(const char* path, s32 mode)
 }
 
 /* NID: 0xF12EECC8 */
+/* ppu_fs.cpp (forte) / sys_fs.c (fraco): fecha fds da metade runtime do fs */
+extern int ppu_fs_close_host_paths(const char* host_a, const char* host_b);
+
 s32 cellFsRename(const char* from, const char* to)
 {
     printf("[cellFs] Rename(from='%s', to='%s')\n",
@@ -973,6 +992,21 @@ s32 cellFsRename(const char* from, const char* to)
         return (s32)CELL_ENOENT;
 
     ensure_parent_dirs(host_to);
+
+    /* Handles host abertos nos dois caminhos (a metade runtime do filesystem
+     * pode segurar o .tmp do instalador): o Windows recusa rename com handle
+     * aberto, o LV2 nao. A versao forte vive no ppu_fs.cpp; a fraca no
+     * sys_fs.c mantem fixtures linkando sem ele. */
+    {
+        int fechados = ppu_fs_close_host_paths(host_from, host_to);
+        if (fechados)
+            printf("[cellFs] Rename: fechados %d fd(s) abertos no caminho\n", fechados);
+    }
+
+    /* O rename() do Windows recusa um destino que ja existe; o cellFsRename
+     * do PS3 sobrescreve. Remover o destino antes reproduz a semantica do
+     * PS3 (uma reinstalacao que re-cria o cpk final depende disso). */
+    remove(host_to);
 
     if (rename(host_from, host_to) != 0) {
         printf("[cellFs] Rename: rename('%s', '%s') failed: %s\n",

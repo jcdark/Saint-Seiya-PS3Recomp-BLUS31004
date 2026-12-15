@@ -614,3 +614,44 @@ s32 cellFontSetupRenderScalePixel(CellFont* font, float w, float h)
 {
     return cellFontSetScalePixel(font, w, h);
 }
+
+/* ------------------------------------------------------------------------
+ * Pontes para imports do BLUS31004 ausentes no modulo:
+ *  - SetScalePoint: trata 1 pt como 1 px (escala 1:1; ajustar com a DPI
+ *    real se o tamanho do texto divergir);
+ *  - InitLibraryFreeTypeWithRevision: repassa para a inicializacao com
+ *    revisao ja existente;
+ *  - SetResolutionDpi: sem efeito, o modulo escala direto em pixel;
+ *  - RenderSurfaceInit: preenche o descritor de superficie.
+ * ---------------------------------------------------------------------- */
+s32 cellFontInitLibraryFreeTypeWithRevision(u32 revision, const CellFontConfig* config,
+                                            CellFontLibrary* library)
+{
+    /* os handlers HLE recebem EA de convidado: traduzir antes de escrever */
+    library = GUEST_PTR(library, CellFontLibrary*);
+    if (library) *library = 0;
+    return cellFontInitializeWithRevision((u64)revision, config);
+}
+
+s32 cellFontSetScalePoint(CellFont* font, float w, float h)
+{
+    return cellFontSetScalePixel(font, w, h);
+}
+
+s32 cellFontSetResolutionDpi(CellFont* font, u32 dpi)
+{
+    (void)font; (void)dpi;
+    return CELL_OK;
+}
+
+s32 cellFontRenderSurfaceInit(CellFontRenderSurface* surface, u32 widthByte, u32 height,
+                              u32 pixelSize)
+{
+    surface = GUEST_PTR(surface, CellFontRenderSurface*);
+    if (!surface) return CELL_OK;
+    surface->buffer = 0;
+    surface->widthByte = (s32)widthByte;
+    surface->height = (s32)height;
+    surface->pixelSizeByte = (s32)pixelSize;
+    return CELL_OK;
+}

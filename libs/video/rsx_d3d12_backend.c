@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <math.h>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -1496,6 +1497,7 @@ static void dump_backbuffer_bmp(void)
     snprintf(path, sizeof(path), "%s%s%s_%03d.bmp",
              dir ? dir : "", dir ? "/" : "", s_dump_name ? s_dump_name : "frame", idx++);
     FILE* f = fopen(path, "wb");
+    if (!f) fprintf(stderr, "[dump] fopen FALHOU errno=%d path=%s\n", errno, path);
     if (f) {
         u32 w = s_d3d.width, h = s_d3d.height;
         u32 padded = (w * 3 + 3) & ~3u;
@@ -4994,12 +4996,38 @@ static void render_frame(void)
                     continue;
                 }
             }
-            /* Display-sized sampler source -> the rendered frame. */
+            /* Display-sized sampler source -> the rendered frame.
+             * Content-gated: the hack exists for post-passes that sample a
+             * buffer only the GPU ever wrote (our VRAM mirror stays empty, so
+             * uploading it would draw black). A plane the guest's CPU/SPU
+             * actually filled -- here the movie decoder's RGBA/YUV frames --
+             * has bytes in the mirror and must be uploaded for real, not
+             * replaced by the screen copy (that turned every movie quad into
+             * a white self-feeding passthrough). */
             if (dr->tex[_u].set && s_screen_copy &&
                 dr->tex[_u].w == s_d3d.width && dr->tex[_u].h == s_d3d.height) {
                 static int en = -1;
                 if (en < 0) { const char* e = getenv("SCREEN_AS_TEX"); en = e ? atoi(e) : 1; }
-                if (en) {
+                int hijack = en;
+                if (hijack && dr->tex[_u].off) {
+                    extern uint8_t* vm_base;
+                    u32 span = dr->tex[_u].w * dr->tex[_u].h * 4u;
+                    u32 step = span / 256u; if (!step) step = 4u;
+                    u32 nz = 0;
+                    if (dr->tex[_u].off + span <= 0xE0000000u)
+                        for (u32 i = 0; i < span; i += step)
+                            if (*(const u32*)(vm_base + dr->tex[_u].off + i)) nz++;
+                    if (nz >= 8) {
+                        static u32 seen[8]; static int ns = 0; int known = 0;
+                        for (int k = 0; k < ns; k++) if (seen[k] == dr->tex[_u].raw) known = 1;
+                        if (!known && ns < 8) { seen[ns++] = dr->tex[_u].raw;
+                            fprintf(stderr, "[SCREENTEX] 0x%08X tem conteudo (%u/256),"
+                                            " upload real no lugar da copia da tela%c",
+                                    dr->tex[_u].raw, nz, 10); }
+                        hijack = 0;   /* para este draw: deixa cair no upload */
+                    }
+                }
+                if (hijack) {
                     { static int _n = 0; if (PS3_LOG_FIRST(_n, 3))
                         fprintf(stderr, "[SCREENTEX] bound frame copy at unit %d for"
                                         " fp=0x%X (%ux%u)%c", _u, dr->fp_addr,
@@ -5045,7 +5073,8 @@ static void render_frame(void)
                 if (dr->tex[_u].off &&
                     (_bf == 0x81 || _bf == 0x85 || _bf == 0x8B ||
                      (_bf >= 0x86 && _bf <= 0x88) || _bf == 0x9A ||
-                     _bf == 0x94 || _bf == 0x95 || _bf == 0x9C || _bf == 0x9F)) {
+                     _bf == 0x94 || _bf == 0x95 || _bf == 0x9C || _bf == 0x9F ||
+                     _bf == 0x9E /* D8R8G8B8 linear: os planos de video do movie (0xBE) */)) {
                     double _tt = perf_on() ? perf_now() : 0.0;
                     int _cube = dr->tex[_u].cube && (dr_cube_mask(dr) & (1u << _u));
                     int ts = vp_upload_tex_slot(dr->tex[_u].off, dr->tex[_u].w,
@@ -5820,6 +5849,13 @@ skip_dump_consider: ;
       if (mind2 < 0) { const char* e = getenv("CELLMARK_DUMP_MINDRAWS");
                        mind2 = e ? atoi(e) : 0; }
       if (mind2 > 0 && s_dbg_last_draws < (u32)mind2) dumping = 0; }
+    /* DUMPDBG: o que travou o CELLMARK_DUMP (uma linha por 300 render_frame). */
+    { static int dn = 0;
+      if (getenv("DUMPDBG") && (dn++ % 300) == 0)
+          fprintf(stderr, "[dumpdbg] n=%d frames_left=%d readback=%p skip=%d"
+                          " last_draws=%u dumping=%d\n", dn,
+                  s_d3d.dump_frames_left, (void*)s_d3d.readback_buf,
+                  s_d3d.dump_skip_left, s_dbg_last_draws, dumping); }
     /* CELLMARK_DUMP_EVERY=N: after each dump, skip N-1 frames -- samples the whole
      * run instead of one contiguous window, so a short burst of real content
      * can't fall between the dumped frames. */
@@ -7779,7 +7815,13 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
           * decodes: X16 (God of War: Ascension's 256x256 font atlas -- without
           * it every glyph drew as a solid quad), Y16_X16, X32_FLOAT and
           * Y16_X16_FLOAT (its post-process intermediates). */
-         base_fmt == 0x94 || base_fmt == 0x95 || base_fmt == 0x9C || base_fmt == 0x9F)) {
+         base_fmt == 0x94 || base_fmt == 0x95 || base_fmt == 0x9C || base_fmt == 0x9F ||
+         /* D8R8G8B8 (com o LN bit, visto como 0xBE): o formato em que este
+          * titulo binda os frames de video decodificados (1280x720, pitch
+          * 5120, dois buffers alternados). Sem ele no whitelist o draw fica
+          * com SRV nulo e a GPU amostra a textura default branca -- a tela
+          * branca do movie. */
+         base_fmt == 0x9E)) {
         /* TEX_RESOLVE_AUTO=1: resolve through the page tables (local-page map
          * then IO table) instead of trusting the format's location bits. A
          * texture the guest built in main memory but tagged local resolves to

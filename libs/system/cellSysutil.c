@@ -806,3 +806,17 @@ void ps3_host_quit(const char* why)
     fflush(NULL);
     exit(0);
 }
+
+/* BLUS31004 consulta o BGM de sistema no boot; nenhum BGM ativo: zera o
+ * status e responde OK (log: [hle] UNRESOLVED NID 0x6CFD856F).
+ * `status` chega como EA de convidado (tipicamente slot na stack do jogo):
+ * zerar via vm_write32 -- memset no EA cru e access violation no host. */
+s32 cellSysutilGetBgmPlaybackStatus2(void* status)
+{
+    uint32_t ea = (uint32_t)(uintptr_t)status;
+    if (ea) {
+        for (uint32_t off = 0; off < 64; off += 4)
+            vm_write32(ea + off, 0);
+    }
+    return CELL_OK;
+}

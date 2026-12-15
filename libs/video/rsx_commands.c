@@ -359,6 +359,107 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
 }
 
 /* ---------------------------------------------------------------------------
+ * DRAW_INLINE_ARRAYS (0x1818) -- vertices NO pushbuffer
+ *
+ * Cada word gravado em 0x1818 entre BEGIN_END(prim) e BEGIN_END(0) e um
+ * fragmento de vertice; o layout do vertice e a declaracao VTXFMT comum
+ * (atributos declarados -- type e size != 0 -- empacotados em ordem de
+ * indice, um vertice a cada stride bytes). Mesma semantica que o
+ * rsx_dispatch.c implementa para o draw engine (rsx_vertex_inline_layout).
+ * O BLUS31004 constroi TODA a sua 2D assim; sem handler, cada draw chegava
+ * ao backend sem vertices e o frame saia vazio.
+ *
+ * Entrega: transplant. O stream e gravado num scratch na VRAM alta (o jogo
+ * so usa o comeco da VRAM), os atributos declarados sao apontados para ele
+ * como um array interleaved (offset = scratch + deslocamento dentro do
+ * vertice, stride = o vertice inteiro) e o draw_arrays EXISTENTE do backend
+ * desenha pelo vertex fetch normal; os offsets originais voltam depois.
+ * -----------------------------------------------------------------------*/
+#define RSX_INLINE_MAX_BYTES 0x10000u   /* 64 KB por batch, como no dispatch */
+static u8  s_inline[RSX_INLINE_MAX_BYTES];
+static u32 s_inline_len;
+
+/* Bytes de um atributo declarado (mesma tabela de rsx_vertex_formats.h). */
+static u32 rsx_inline_attr_bytes(u32 type, u32 size)
+{
+    switch (type) {
+    case 2:  return 4u * size;   /* F: float32 */
+    case 3:  return 2u * size;   /* SF: half   */
+    case 4:  return 1u * size;   /* UB: u8     */
+    case 1:  return 2u * size;   /* S1: s16    */
+    case 5:  return 2u * size;   /* S32K       */
+    case 6:  return 4u;          /* CMP: sempre 1 word empacotado */
+    case 7:  return 1u * size;   /* UB255? um byte por componente */
+    default: return 0;           /* tipo nao declarado */
+    }
+}
+
+/* VRAM alta para o scratch: o jogo so usa o comeco da VRAM (surfaces em
+ * 0x0..~0xCC0000); 0x0F000000 (+240 MB) fica livre. Resolvido pelo mesmo
+ * cellGcmResolveLocated que o vertex fetch usa, para as duas metades
+ * concordarem com o endereco. */
+#define RSX_INLINE_SCRATCH_VRAM_OFF 0x0F000000u
+
+static void rsx_inline_transplant(rsx_state* state, u32 primitive,
+                                  const u8* data, u32 bytes)
+{
+    /* layout: atributos DECLARADOS (type e size != 0) em ordem de indice */
+    u32 attr_off[RSX_MAX_VERTEX_ATTRIBS];
+    u32 packed = 0, declared_stride = 0;
+    for (u32 i = 0; i < RSX_MAX_VERTEX_ATTRIBS; i++) {
+        const rsx_vertex_attrib* a = &state->vertex_attribs[i];
+        attr_off[i] = packed;
+        if (!a->type || !a->size) continue;
+        const u32 b = rsx_inline_attr_bytes(a->type, a->size);
+        if (!b) return;   /* tipo desconhecido: nao ha como decodificar */
+        packed += b;
+        if (a->stride > declared_stride) declared_stride = a->stride;
+    }
+    const u32 stride = declared_stride ? declared_stride : packed;
+    if (!stride || !packed) return;
+    const u32 nvert = bytes / stride;
+    if (!nvert) return;
+
+    { static int scratch_committed = 0;
+      static u32 scratch_ea = 0;
+      if (!scratch_committed) {
+          extern u32 cellGcmResolveLocated(int local, u32 offset);
+          scratch_ea = cellGcmResolveLocated(1, RSX_INLINE_SCRATCH_VRAM_OFF);
+          if (scratch_ea) {
+              /* vm_commit e static inline do vm.h (incluido acima) */
+              if (vm_commit(scratch_ea, RSX_INLINE_MAX_BYTES) == 0) /* 0 = CELL_OK */
+                  scratch_committed = 1;
+          }
+      }
+      if (!scratch_committed) return;
+      { extern uint8_t* vm_base;
+        if (!vm_base) return;
+        memcpy(vm_base + scratch_ea, data, bytes); }
+
+      /* transplant: aponta os atributos declarados para o scratch (array
+       * interleaved) e desenha pelo draw_arrays normal */
+      rsx_vertex_attrib save[RSX_MAX_VERTEX_ATTRIBS];
+      for (u32 i = 0; i < RSX_MAX_VERTEX_ATTRIBS; i++) {
+          rsx_vertex_attrib* a = &state->vertex_attribs[i];
+          save[i] = *a;
+          if (!a->type || !a->size) continue;
+          a->enabled   = 1;
+          a->offset    = (RSX_INLINE_SCRATCH_VRAM_OFF + attr_off[i]) & 0x7FFFFFFFu; /* LOCAL */
+          a->stride    = stride;
+          a->frequency = 1;   /* plain: por vertice */
+      }
+      if (s_backend && s_backend->draw_arrays) {
+          { static int _n = 0; if (PS3_LOG_FIRST(_n, 16))
+              fprintf(stderr, "[RSX] INLINE_ARRAY prim=%u bytes=%u stride=%u nvert=%u\n",
+                      primitive, bytes, stride, nvert); }
+          s_backend->draw_arrays(s_backend->userdata, primitive, 0, nvert);
+      }
+      for (u32 i = 0; i < RSX_MAX_VERTEX_ATTRIBS; i++)
+          state->vertex_attribs[i] = save[i];
+    }
+}
+
+/* ---------------------------------------------------------------------------
  * Main method dispatch
  * -----------------------------------------------------------------------*/
 
@@ -906,7 +1007,33 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
                 state->texture_dirty = 0;
             }
         } else {
+            /* END: entrega o stream INLINE_ARRAY acumulado desde o BEGIN --
+             * ANTES de fechar (o primitivo ainda e o do BEGIN). */
+            if (s_inline_len >= 4 && s_backend)
+                rsx_inline_transplant(state, state->primitive_type,
+                                      s_inline, s_inline_len);
+            s_inline_len = 0;
             state->in_begin_end = 0;
+        }
+        return 0;
+    }
+
+    if (method == NV4097_DRAW_INLINE_ARRAYS) {
+        /* Acumula o word (big-endian, como o vertex fetch le). A entrega
+         * acontece no BEGIN_END(0) abaixo. */
+        if (s_inline_len + 4 <= sizeof s_inline) {
+            s_inline[s_inline_len + 0] = (u8)(data >> 24);
+            s_inline[s_inline_len + 1] = (u8)(data >> 16);
+            s_inline[s_inline_len + 2] = (u8)(data >> 8);
+            s_inline[s_inline_len + 3] = (u8)data;
+            s_inline_len += 4;
+        } else {
+            /* estourou o batch: um vertice rasgado sai errado -- dropa o
+             * stream inteiro (mesma regra do rsx_dispatch.c) */
+            s_inline_len = 0;
+            { static int _n = 0; if (PS3_LOG_FIRST(_n, 8))
+                fprintf(stderr, "[RSX] INLINE_ARRAY batch > %u bytes -- dropado\n",
+                        (unsigned)sizeof s_inline); }
         }
         return 0;
     }

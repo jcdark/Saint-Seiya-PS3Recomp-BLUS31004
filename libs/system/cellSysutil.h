@@ -190,6 +190,7 @@ s32 cellSysconfAbort(void);
 
 s32 cellSysutilGetLicenseArea(void);
 s32 cellSysutilIsMeetingApp(void);
+s32 cellSysutilGetBgmPlaybackStatus2(void* status);
 
 #ifdef __cplusplus
 }

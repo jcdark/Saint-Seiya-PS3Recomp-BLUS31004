@@ -793,6 +793,17 @@ extern "C" void ps3_hle_call(uint32_t nid, ppu_context* ctx)
             g_ctx[i].fn(ctx);
             { unsigned t = (unsigned)ctx->thread_id;
               if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t] = nullptr; }
+            /* HLEERR (ver o mesmo probe no dispatch da tabela abaixo): os
+             * handlers ctx (sysPrxForUser: lwmutex/thread/fs) tambem falham. */
+            { static int _he=-1; if(_he<0)_he=getenv("HLEERR")?1:0;
+              if(_he){ uint32_t rv=(uint32_t)ctx->gpr[3];
+                if((rv & 0xFFFF0000u)==0x80010000u || (rv & 0xFFFF0000u)==0x80020000u){
+                  static unsigned seen[64]; static unsigned val[64]; static int n=0; int f=0;
+                  for(int i2=0;i2<n;i2++) if(seen[i2]==nid && val[i2]==rv) { f=1; break; }
+                  if(!f && n<64){ seen[n]=nid; val[n]=rv; n++;
+                    fprintf(stderr,"[HLEERR] %s (0x%08X) -> 0x%08X tid=%u lr=0x%08X r4=%08X r5=%08X%c",
+                            g_ctx[i].name?g_ctx[i].name:"?", nid, rv, (unsigned)ctx->thread_id,
+                            (uint32_t)ctx->lr, (uint32_t)ctx->gpr[4], (uint32_t)ctx->gpr[5], 10); } } } }
             return;
         }
 
@@ -899,6 +910,19 @@ extern "C" void ps3_hle_call(uint32_t nid, ppu_context* ctx)
         if(rv>=0x10000000u && (rv & 0xFFFF0000u)!=0x80010000u && (rv & 0xFFFF0000u)!=0x80020000u){
           static int _n=0; if(PS3_LOG_FIRST(_n, 40)) fprintf(stderr,"[PTRLEAK] NID 0x%08X %s returned 0x%08X (out-of-guest-RAM host ptr?)\n",
             nid, e->name?e->name:"?", rv); } } }
+    /* HLEERR=1: todo retorno de ERRO do HLE (padrao CELL 0x8001/0x8002), com
+     * lr do chamador. O gate do Server Manager do CriAtomEx (0x12B6DE0) fica
+     * 1 para sempre depois de uma criacao de handle interna falhar -- este
+     * log nomeia a syscall que falhou e onde o convidado a chamou. */
+    { static int _he=-1; if(_he<0)_he=getenv("HLEERR")?1:0;
+      if(_he){ uint32_t rv=(uint32_t)r;
+        if((rv & 0xFFFF0000u)==0x80010000u || (rv & 0xFFFF0000u)==0x80020000u){
+          static unsigned seen[64]; static unsigned val[64]; static int n=0; int f=0;
+          for(int i2=0;i2<n;i2++) if(seen[i2]==nid && val[i2]==rv) { f=1; break; }
+          if(!f && n<64){ seen[n]=nid; val[n]=rv; n++;
+            fprintf(stderr,"[HLEERR] %s (0x%08X) -> 0x%08X tid=%u lr=0x%08X r4=%08X r5=%08X%c",
+                    e->name?e->name:"?", nid, rv, (unsigned)ctx->thread_id,
+                    (uint32_t)ctx->lr, (uint32_t)ctx->gpr[4], (uint32_t)ctx->gpr[5], 10); } } } }
 }
 
 /* Populated by the generated registration unit (gen_hle_nids.py). Weak so a

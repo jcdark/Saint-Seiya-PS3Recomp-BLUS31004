@@ -57,6 +57,12 @@ int64_t sys_cond_signal(ppu_context* ctx);
 int64_t sys_cond_signal_all(ppu_context* ctx);
 int64_t sys_cond_signal_to(ppu_context* ctx);
 
+/* Acorda UM waiter de cada kernel cond com waiter pendente. Ponte dos
+ * sys_lwcond_signal* (sysPrxForUser, user-level) para os waiters do kernel
+ * cond: o Saint Seiya dorme workers CRI no kernel cond e sinaliza pelo
+ * wrapper lwcond -- sem isso o sinal se perde e o worker dorme para sempre. */
+void sys_cond_wake_all_kernel(void);
+
 /* Registration */
 void sys_cond_init(lv2_syscall_table* tbl);
 

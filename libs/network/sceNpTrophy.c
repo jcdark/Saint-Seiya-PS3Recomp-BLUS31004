@@ -433,13 +433,19 @@ s32 sceNpTrophyGetGameInfo(SceNpTrophyContext context,
     details = GUEST_PTR(details, SceNpTrophyGameDetails*);
     data = GUEST_PTR(data, SceNpTrophyGameData*);
 
+    /* Campos escalares SEMPRE via vm_write32: escritas nativas de struct sao
+     * little-endian no host e o guest le big-endian -- numTrophies=32 nativo
+     * virou 0x20000000 para o BLUS31004, que calculou um buffer de 512 MB do
+     * pool e derrubou a init de achievements inteira. O memset oversized da
+     * versao anterior tambem sangrava alem do buffer do titulo. */
     if (details) {
-        memset(details, 0, sizeof(SceNpTrophyGameDetails));
-        details->numTrophies = 32; /* default trophy set */
-        details->numPlatinum = 1;
-        details->numGold     = 2;
-        details->numSilver   = 8;
-        details->numBronze   = 21;
+        u32 d = (u32)(uintptr_t)details;
+        vm_write32(d + 0x00, 32);  /* numTrophies (default trophy set) */
+        vm_write32(d + 0x04, 1);   /* numPlatinum */
+        vm_write32(d + 0x08, 2);   /* numGold */
+        vm_write32(d + 0x0C, 8);   /* numSilver */
+        vm_write32(d + 0x10, 21);  /* numBronze */
+        /* strings: bytes identicos em BE/LE, strncpy ja NUL-termina */
         strncpy(details->title, "PS3 Game",
                 SCE_NP_TROPHY_GAME_TITLE_MAX_SIZE - 1);
         strncpy(details->description, "Trophy set",
@@ -447,14 +453,13 @@ s32 sceNpTrophyGetGameInfo(SceNpTrophyContext context,
     }
 
     if (data) {
-        memset(data, 0, sizeof(SceNpTrophyGameData));
-        data->unlockedTrophies = trophy_count_unlocked(&s_contexts[context]);
-        /* Count by grade would require per-trophy grade data;
-         * return conservative estimates */
-        data->unlockedPlatinum = 0;
-        data->unlockedGold     = 0;
-        data->unlockedSilver   = 0;
-        data->unlockedBronze   = data->unlockedTrophies;
+        u32 unlocked = (u32)trophy_count_unlocked(&s_contexts[context]);
+        u32 dd = (u32)(uintptr_t)data;
+        vm_write32(dd + 0x00, unlocked); /* unlockedTrophies */
+        vm_write32(dd + 0x04, 0);        /* unlockedPlatinum */
+        vm_write32(dd + 0x08, 0);        /* unlockedGold */
+        vm_write32(dd + 0x0C, 0);        /* unlockedSilver */
+        vm_write32(dd + 0x10, unlocked); /* unlockedBronze */
     }
 
     printf("[sceNpTrophy] GetGameInfo(ctx=%d)\n", context);
@@ -485,9 +490,9 @@ s32 sceNpTrophyGetTrophyInfo(SceNpTrophyContext context,
     data = GUEST_PTR(data, SceNpTrophyData*);
 
     if (details) {
-        memset(details, 0, sizeof(SceNpTrophyDetails));
-        details->trophyId = (u32)trophyId;
-        details->trophyGrade = SCE_NP_TROPHY_GRADE_BRONZE;
+        u32 d = (u32)(uintptr_t)details;
+        vm_write32(d + 0x00, (u32)trophyId);
+        vm_write32(d + 0x04, (u32)SCE_NP_TROPHY_GRADE_BRONZE);
         snprintf(details->name, SCE_NP_TROPHY_NAME_MAX_SIZE,
                  "Trophy %d", trophyId);
         snprintf(details->description, SCE_NP_TROPHY_DESC_MAX_SIZE,
@@ -496,10 +501,12 @@ s32 sceNpTrophyGetTrophyInfo(SceNpTrophyContext context,
     }
 
     if (data) {
-        memset(data, 0, sizeof(SceNpTrophyData));
-        data->trophyId = (u32)trophyId;
-        data->unlocked = s_contexts[context].unlocked[trophyId];
-        data->timestamp = s_contexts[context].unlock_time[trophyId];
+        u64 ts = s_contexts[context].unlock_time[trophyId];
+        u32 dd = (u32)(uintptr_t)data;
+        vm_write32(dd + 0x00, (u32)(ts >> 32)); /* timestamp u64, high */
+        vm_write32(dd + 0x04, (u32)ts);         /* timestamp u64, low  */
+        vm_write32(dd + 0x08, (u32)trophyId);
+        vm_write8(dd + 0x0C, s_contexts[context].unlocked[trophyId]);
     }
 
     return CELL_OK;

@@ -16,6 +16,7 @@
 #include "cellAudio.h"
 #include "audio_pace.h"
 #include "../../runtime/ppu/ppu_memory.h"   /* vm_base, vm_read64, vm_write32 */
+#include "../../runtime/ppu/ppu_context.h"  /* AddData: o volume (f1) vem do ctx */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -134,6 +135,21 @@ typedef struct {
 
 static int            s_audio_initialized = 0;
 static AudioPortSlot  s_ports[CELL_AUDIO_PORT_MAX];
+
+/* --- Prova de cadeia (dia 15): produtor sintético -----------------------
+ * PS3_AUDIO_SINE=1 alimenta o ring com um seno de 440 Hz, provando a cadeia
+ * produtor->ring->mixing->WASAPI de ponta a ponta independentemente do jogo
+ * (o BLUS31004 nunca instancia o client CRI de áudio -- achado do dia 14/15).
+ * Se nenhum porto do jogo estiver aberto, um porto sintético (2ch/8 blocos)
+ * é aberto no slot mais alto; se houver, o seno entra no ring do porto real
+ * (boot de diagnóstico: sobrescrever o PCM do jogo é aceitável). */
+static int  s_sine_on    = -1;   /* -1 = env ainda não consultada; -2 = desistido */
+static s32  s_sine_port  = -1;   /* porto sintético aberto pelo HLE, ou -1 */
+static u64  s_sine_phase = 0;    /* fase global do seno, em samples */
+
+/* SHUNT (dia 16): this do singleton com shunt ativo -- o notify rearma a
+ * flag RUN ([this+0x38]) que a init do Atom desfaç ao remontar as tabelas. */
+static u32 s_shunt_this = 0;
 
 /* Event queue notification */
 typedef struct {
@@ -438,12 +454,94 @@ static inline float ld_be_f32(const float* p)
     return f;
 }
 
+/* Par de escrita do ld_be_f32: o ring do porto é memória GUEST em big-endian
+ * (mesma memória que o mixing lê com ld_be_f32). Gravar float host sem trocar
+ * os bytes reproduz o bug do LBP: denormal noise, clip e silêncio. */
+static inline void st_be_f32(float* p, float f)
+{
+    u32 v;
+    memcpy(&v, &f, 4);
+    v = (v >> 24) | ((v >> 8) & 0xFF00u) | ((v << 8) & 0xFF0000u) | (v << 24);
+    memcpy(p, &v, 4);
+}
+
+/* Abre o porto sintético do seno (2ch, 8 blocos) no slot mais alto. Lock assumido. */
+static void audio_sine_open_port_locked(void)
+{
+    const u32 p = (u32)(CELL_AUDIO_PORT_MAX - 1);
+    AudioPortSlot* port = &s_ports[p];
+    if (port->in_use) { s_sine_port = -2; return; }   /* slot ocupado: seno desiste */
+    port->in_use  = 1;
+    port->running = 1;
+    memset(&port->param, 0, sizeof(port->param));
+    port->param.nChannel = CELL_AUDIO_PORT_2CH;
+    port->param.nBlock   = CELL_AUDIO_BLOCK_8;
+    port->param.level    = 1.0f;
+    port->read_index  = 0;
+    port->write_index = 0;
+    port->buf_size = (u32)(CELL_AUDIO_BLOCK_8 * CELL_AUDIO_BLOCK_SAMPLES * 2) * sizeof(float);
+
+    u32 guest_buf  = VM_AUDIO_BASE + p * VM_AUDIO_PORT_SIZE;
+    u32 guest_ridx = guest_buf + 0x100000u;
+    if (vm_commit(guest_buf, VM_AUDIO_PORT_SIZE) != CELL_OK) {
+        port->in_use = 0; port->running = 0;
+        s_sine_port = -2;
+        return;
+    }
+    port->buffer = (float*)(vm_base + guest_buf);
+    memset(port->buffer, 0, port->buf_size);
+    vm_write64(guest_ridx, 0);
+    port->port_addr     = guest_buf;
+    port->read_idx_addr = guest_ridx;
+    s_sine_port = (s32)p;
+    fprintf(stderr, "[cellAudio] SINE: porto sintetico aberto (port=%u, 2ch/8blk)\n", p);
+}
+
+/* Alimenta o bloco de leitura corrente do porto alvo com o seno. Lock assumido. */
+static void audio_sine_feed_locked(void)
+{
+    if (s_sine_on < 0) s_sine_on = getenv("PS3_AUDIO_SINE") ? 1 : 0;
+    if (s_sine_on != 1) return;
+
+    AudioPortSlot* port = NULL;
+    if (s_sine_port >= 0) {
+        port = &s_ports[s_sine_port];
+    } else if (s_sine_port == -1) {
+        /* primeira decisão: porto real do jogo se existir, senão o sintético */
+        for (int q = 0; q < CELL_AUDIO_PORT_MAX; q++)
+            if (s_ports[q].in_use && s_ports[q].buffer) { port = &s_ports[q]; break; }
+        if (!port) audio_sine_open_port_locked();
+        if (s_sine_port >= 0) port = &s_ports[s_sine_port];
+        if (!port) { s_sine_port = -2; return; }
+    } else {
+        return;   /* -2: desistido */
+    }
+
+    const u32 nch    = (u32)port->param.nChannel;
+    const u32 nblock = (u32)port->param.nBlock;
+    const u32 blk    = (u32)(port->read_index % nblock);
+    float* dst = port->buffer + (u64)blk * CELL_AUDIO_BLOCK_SAMPLES * nch;
+    for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
+        const float v = 0.2f * sinf(2.0f * 3.14159265f * 440.0f *
+                                    (float)((s_sine_phase + s) % 48000u) / 48000.0f);
+        st_be_f32(&dst[s * nch + 0], v);
+        if (nch >= 2) st_be_f32(&dst[s * nch + 1], v);
+    }
+    s_sine_phase += CELL_AUDIO_BLOCK_SAMPLES;
+    { static unsigned n = 0; n++;
+      if (n == 1 || (n % 400u) == 0)
+          fprintf(stderr, "[cellAudio] SINE: %u blocos alimentados (port=%s, blk=%u)\n",
+                  n, s_sine_port >= 0 ? "sintetico" : "jogo", blk); }
+}
+
 /* Mix one block from all active ports into s_mix_buffer (stereo float) */
 static void audio_mix_one_block(void)
 {
     memset(s_mix_buffer, 0, sizeof(s_mix_buffer));
 
     mutex_lock(&s_audio_mutex);
+
+    audio_sine_feed_locked();
 
     for (int p = 0; p < CELL_AUDIO_PORT_MAX; p++) {
         AudioPortSlot* port = &s_ports[p];
@@ -482,8 +580,10 @@ static void audio_mix_one_block(void)
          * vs which block the read cursor is on -- distinguishes "writer never
          * writes" from "writer and reader cycle out of phase". */
         { static int s_pk = -1; if (s_pk < 0) s_pk = getenv("AUDIO_PEAK") ? 1 : 0;
-          if (s_pk) { static _Thread_local unsigned _c;
-            if ((++_c % 400) == 0) {
+          if (s_pk) { /* contador POR PORT: o global cai sempre no mesmo port
+                         (400/ports) e esconde os demais */
+            static unsigned _c[CELL_AUDIO_PORT_MAX];
+            if ((++_c[p] % 400) == 0) {
                 char map[36]; u32 b;
                 for (b = 0; b < nblock && b < 32; b++) {
                     const float* bp = port->buffer + b * CELL_AUDIO_BLOCK_SAMPLES * nch;
@@ -565,13 +665,37 @@ static void audio_notify_event_queues(void)
     /* Push the audio-period event (data1 = CELL_AUDIO_EVENT_MIX = 0) to each
      * registered notify queue, so the game's audio loop (blocked on
      * sys_event_queue_receive) wakes once per block and writes the next one.
-     * Resolve the queue by its ipc_key (set via cellAudioSetNotifyEventQueue). */
+     * Resolve the queue by its ipc_key (set via cellAudioSetNotifyEventQueue).
+     *
+     * SOURCE (dia 16): o CRI Atom valida o evento com "source >= {pid<<32 |
+     * flagid}" (o valor que o start grava em client+0x4060 no boot) e a
+     * comparação do lift é SIGNED. A key da queue (0x8000... | porto) é
+     * NEGATIVA em signed e reprovava no primeiro evento: a thread "AE Stream"
+     * acordava, reprovava o teste e saía por sys_ppu_thread_exit. O firmware
+     * real usa o formato (pid,flag) -- positivo. Positivo-alto passa no teste
+     * de qualquer client (pid HLE <= 0xFFFF) e não é usado depois da checagem. */
     for (int i = 0; i < CELL_AUDIO_MAX_NOTIFY_EVENT_QUEUES; i++) {
         if (!s_notify_queues[i].in_use) continue;
         uint32_t qid = sys_event_find_queue_by_key(s_notify_queues[i].key);
         if (qid)
-            sys_event_queue_push_by_id(qid, s_notify_queues[i].key,
+            sys_event_queue_push_by_id(qid, 0x0000FFFFFFFEFFFFull /*source*/,
                                        0 /*CELL_AUDIO_EVENT_MIX*/, 0, 0);
+    }
+    /* Rearma a flag RUN (=0) do singleton shuntado: a init do Atom (que roda
+     * DEPOIS do shunt) remonta as tabelas de vtables e pode reescrever o
+     * campo. Só com shunt ativo -- um stop legítimo nunca existe neste fluxo
+     * (o jogo nunca chamou o start sozinho). Loga o valor sobrescrito. */
+    if (s_shunt_this) {
+        u32 f = vm_read32(s_shunt_this + 0x38);
+        if (f != 0) {
+            static unsigned _rn = 0;
+            if (_rn == 0 || (_rn % 188u) == 0)
+                fprintf(stderr, "[cellAudio] SHUNT: flag run foi %08X -> rezerando (#%u)\n",
+                        f, ++_rn);
+            else
+                _rn++;
+            vm_write32(s_shunt_this + 0x38, 0);
+        }
     }
 }
 
@@ -1006,6 +1130,201 @@ s32 cellAudioPortStop(u32 portNum)
     mutex_unlock(&s_audio_mutex);
 
     return CELL_OK;
+}
+
+/* ---------------------------------------------------------------------------
+ * cellAudioAddData (NID 0xDAB029AA) -- o PRODUTOR do ring.
+ *
+ * O BLUS31004 importa esta função (ela é a única cellAudio sem nome no
+ * EBOOT.imports.json -- o gen_imports não a resolvia porque o banco NID do
+ * repo não a listava), e o CRI Atom a chama com um bloco de 256 frames por
+ * evento de mix. Sem ela o stub dispatchava para um NID sem handler e caía no
+ * fake CELL_OK do dispatcher: o ring ficava em zeros e o port inteiro ficava
+ * mudo (peaks 0.0000) -- o elo final do áudio que faltava no port.
+ *
+ * O firmware escreve no bloco apontado por um cursor interno do porto e o
+ * avança; o readIndex publicado ao guest é o do consumidor. O mixing thread
+ * zera o bloco depois de consumir, então writer e reader navegam fases
+ * distintas do anel (nBlock=8 dá a folga).
+ *
+ * O volume é float no PPU ABI (f1), então o dispatch precisa do contexto:
+ * hle_cell_audio_add_data + cellAudio_register_ctx (chamada por
+ * ppu_sysprx.cpp, junto aos outros ctx handlers). O caminho genérico do
+ * gen_hle_nids entregaria lixo no volume (r6 não carrega f1).
+ */
+s32 cellAudioAddData(u32 portNum, const float* src, u32 samples, float volume)
+{
+    if (!s_audio_initialized)
+        return CELL_AUDIO_ERROR_NOT_INIT;
+    if (portNum >= CELL_AUDIO_PORT_MAX)
+        return CELL_AUDIO_ERROR_PARAM;
+
+    AudioPortSlot* port = &s_ports[portNum];
+    if (!port->in_use || !port->buffer)
+        return CELL_AUDIO_ERROR_PORT_NOT_OPEN;
+    if (samples > CELL_AUDIO_BLOCK_SAMPLES) {
+        /* O SDK fixa 256; logar se um título pedir mais que isso (1ªs vezes). */
+        static int _bad = 0;
+        if (_bad++ < 3)
+            fprintf(stderr, "[cellAudio] AddData(port=%u) samples=%u > %u\n",
+                    portNum, samples, (u32)CELL_AUDIO_BLOCK_SAMPLES);
+        return CELL_AUDIO_ERROR_PARAM;
+    }
+    /* samples < 256 é aceito (dia 16): o shunt roda o mix loop do jogo com o
+     * callback placeholder, que "retorna" 8 (o r3 de entrada, não um count
+     * real). O PS3 real devolveria erro e o CRI ignora o retorno -- aceitar e
+     * escrever só os frames pedidos mantém a cadeia viva até o mixer real do
+     * jogo ser descoberto; os frames restantes do bloco ficam em zero (o
+     * firmware real também zera o bloco consumido). */
+
+    uint32_t src_ea = (uint32_t)(uintptr_t)src;
+    if (!src_ea)
+        return CELL_AUDIO_ERROR_PARAM;
+
+    u32 nch    = (u32)port->param.nChannel;
+    u32 nblock = (u32)port->param.nBlock;
+
+    mutex_lock(&s_audio_mutex);
+
+    u32 block_idx = (u32)(port->write_index % nblock);
+    float* dst = port->buffer + (u64)block_idx * CELL_AUDIO_BLOCK_SAMPLES * nch;
+
+    /* A fonte é EA guest com floats big-endian; port->buffer é a visão host
+     * da mesma arena (vm_base view, como no PortOpen), então converto direto
+     * do EA sem vm_read32 por palavra. O ring PERMANECE big-endian: o mixing
+     * lê com ld_be_f32, então cada sample volta ao formato BE na gravação
+     * (host float puro aqui reproduz o bug LBP: denormal noise -> clip). */
+    {
+        const u8* gs = vm_base + src_ea;
+        u32 total = samples * nch;
+        for (u32 i = 0; i < total; i++)
+            st_be_f32(&dst[i], ld_be_f32((const float*)(gs + 4u * i)) * volume);
+    }
+
+    port->write_index++;
+
+    mutex_unlock(&s_audio_mutex);
+
+    /* Diagnóstico do elo: a 1ª chamada e depois ~1/s (188 blocos ~= 1 s),
+     * com a fase writer×reader pra decidir adiantado/atrasado no anel. */
+    {
+        static unsigned _n = 0;
+        _n++;
+        if (_n == 1 || (_n % 188u) == 0)
+            fprintf(stderr, "[cellAudio] AddData(port=%u) blk=%u widx=%llu ridx=%llu vol=%.2f\n",
+                    portNum, block_idx,
+                    (unsigned long long)port->write_index,
+                    (unsigned long long)port->read_index, volume);
+    }
+
+    return CELL_OK;
+}
+
+/* Handler ctx-aware: r3=portNum r4=src r5=samples e o volume em f1. */
+static void hle_cell_audio_add_data(ppu_context* ctx)
+{
+    ctx->gpr[3] = (u64)(s64)cellAudioAddData((u32)ctx->gpr[3],
+                    (const float*)(uintptr_t)ctx->gpr[4],
+                    (u32)ctx->gpr[5], (float)ctx->fpr[1]);
+}
+
+void cellAudio_register_ctx(void)
+{
+    extern void ps3_hle_register_ctx(uint32_t nid, const char* name,
+                                     void (*fn)(ppu_context*));
+    ps3_hle_register_ctx(0xDAB029AAu, "cellAudioAddData", hle_cell_audio_add_data);
+}
+
+/* --- SHUNT do client de áudio (dia 16) -----------------------------------
+ * O client é o singleton ESTÁTICO 0x1031BF4 (vptr 0x1245520; TOC do módulo
+ * CRI Atom 0x12ABB50) e o jogo NUNCA o inicializa (dias 14/15: zero callers
+ * do fluxo start->thread->mix; a init do Atom 0x3A0xxx abre os 5 portos e
+ * faz PortStart, mas o singleton nunca nasce). Com PS3_AUDIO_SHUNT=1 o HLE
+ * executa o start do PRÓPRIO JOGO (func_002BE04C, lift chunk 001) no ctx da
+ * thread guest que faz o 5o cellAudioPortStart. O start faz tudo sozinho:
+ * PortOpen 8ch/8blk -> [this+0x4040], PortStart, CreateNotifyEventQueue
+ * (registrada em s_notify_queues; o mixing thread empurra eventos por key),
+ * event flag create/set e func_002BCC58 cria a thread do mix -- que roda
+ * func_002BE5B8 -> func_002BE368 -> cellAudioAddData REAL -> som. */
+extern void cellAudio_shunt_call_start(ppu_context* ctx);  /* ponte C++ (ppu_sysprx.cpp) */
+
+static int s_shunt_port_starts = 0;
+/* s_shunt_this declarado junto às statics do topo (usado pelo notify) */
+
+static void audio_shunt_gate(ppu_context* ctx)
+{
+    static int s_shunt_done = -1;                     /* -1 = env não consultada */
+    if (s_shunt_done == 1) return;
+    if (s_shunt_done < 0) s_shunt_done = getenv("PS3_AUDIO_SHUNT") ? 0 : 1;
+    if (s_shunt_done) return;
+    if (!s_audio_initialized) return;
+
+    int n_in_use = 0;
+    for (int q = 0; q < CELL_AUDIO_PORT_MAX; q++)
+        if (s_ports[q].in_use) n_in_use++;
+
+    s_shunt_port_starts++;
+    if (n_in_use < 5) {
+        /* o BLUS31004 abre exatamente 5 portos na init do Atom (boot 108) */
+        static int said;
+        if (!said && (s_shunt_port_starts % 5) == 0) {
+            said = 1;
+            fprintf(stderr, "[cellAudio] SHUNT: %d PortStarts, %d portos em uso (aguardando 5)\n",
+                    s_shunt_port_starts, n_in_use);
+        }
+        return;
+    }
+
+    /* client já nasceu? (notify queue registrada = start já rodou uma vez) */
+    for (int q = 0; q < CELL_AUDIO_MAX_NOTIFY_EVENT_QUEUES; q++)
+        if (s_notify_queues[q].in_use) { s_shunt_done = 1; return; }
+
+    s_shunt_done = 1;
+    const u32 this_ea = 0x1031BF4u;
+    u32 mixer_opd = vm_read32(this_ea + 0x8);
+    fprintf(stderr, "[cellAudio] SHUNT: this=%08X mixer_opd=[this+8]=%08X tid=%llu"
+            " -- executando func_002BE04C\n", this_ea, mixer_opd,
+            (unsigned long long)ctx->thread_id);
+    if (!mixer_opd) {
+        /* placeholder: OPD da vtable +0x48 = func_002BE2DC (retorno imediato).
+         * O loop do mix roda com as 8 vozes vazias; achar o mixer REAL do
+         * jogo (quem a init 0x3A0xxx registraria) é o passo seguinte. */
+        vm_write32(this_ea + 0x8, 0x1245568u);
+        fprintf(stderr, "[cellAudio] SHUNT: [this+8] era 0 -> placeholder OPD 0x1245568 (no-op)\n");
+    }
+    /* Flag RUN do loop do body (func_002BE5B8): o lifter testa (cr>>29)&1 que
+     * é o bit EQ -- o mix roda ENQUANTO [this+0x38] == 0 e o body sai quando
+     * != 0 (o stop do client, func_002BE1F0, seta +1 = "pare"). O singleton
+     * estático cru tem +0x38 = 0x1256900 (word da tabela de vtables) != 0 e a
+     * thread saía na PRIMEIRA checagem em TODOS os boots (114-117). A init
+     * órfã do módulo é quem zeraria o campo. */
+    vm_write32(this_ea + 0x38, 0);
+    s_shunt_this = this_ea;
+    const u64 save_r2 = ctx->gpr[2], save_r3 = ctx->gpr[3], save_r12 = ctx->gpr[12];
+    ctx->gpr[2] = 0x12ABB50;   /* TOC do módulo CRI Atom */
+    ctx->gpr[3] = this_ea;
+    ctx->gpr[12] = 0x002BE04Cu;
+    cellAudio_shunt_call_start(ctx);
+    ctx->gpr[2] = save_r2; ctx->gpr[3] = save_r3; ctx->gpr[12] = save_r12;
+    fprintf(stderr, "[cellAudio] SHUNT: start retornou port=%u eq=%u flag=%u\n",
+            vm_read32(this_ea + 0x4040), vm_read32(this_ea + 0x4048),
+            vm_read32(this_ea + 0x4058));
+}
+
+/* Handler ctx-aware do PortStart (NID 0x89BE28F2): comportamento real e
+ * depois o gatilho do shunt -- FORA do mutex (o start faz PortOpen/PortStart
+ * próprios e travaria no lock). */
+static void hle_cell_audio_port_start(ppu_context* ctx)
+{
+    ctx->gpr[3] = (u64)(s64)cellAudioPortStart((u32)ctx->gpr[3]);
+    audio_shunt_gate(ctx);
+}
+
+void cellAudio_register_shunt(void)
+{
+    extern void ps3_hle_register_ctx(uint32_t nid, const char* name,
+                                     void (*fn)(ppu_context*));
+    ps3_hle_register_ctx(0x89BE28F2u, "cellAudioPortStart", hle_cell_audio_port_start);
 }
 
 s32 cellAudioGetPortBlockTag(u32 portNum, u64 blockNo, u64* tag)

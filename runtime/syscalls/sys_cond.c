@@ -19,6 +19,12 @@ struct sys_cond_waiter {
 };
 
 sys_cond_info g_sys_conds[SYS_COND_MAX];
+
+/* Total de waiters estacionados em QUALQUER kernel cond (commitado antes de
+ * dormir). Gate do wake-all: sem waiters, o lwcond_signal nao varre nada. */
+static int s_cond_waiters_total = 0;
+static void waiters_total_add(int d) { __atomic_add_fetch(&s_cond_waiters_total, d, __ATOMIC_SEQ_CST); }
+static int  waiters_total_get(void)  { return __atomic_load_n(&s_cond_waiters_total, __ATOMIC_SEQ_CST); }
 uint32_t g_cond_id_addr[SYS_COND_MAX + 1];
 
 #ifdef _WIN32
@@ -170,10 +176,28 @@ int64_t sys_cond_wait(ppu_context* ctx)
     if (m->owner_tid != ctx->thread_id || m->lock_count <= 0) {
         cond_unlock(c); return (int32_t)CELL_EPERM;
     }
+    /* SYNCDBG=1: onde cada thread estaciona na PRIMEIRA espera de cada cond.
+     * Os threads CRI (File Access 0-3, Data Decompression) dormem em cond/flag
+     * e o penduro do load depende de saber qual primitiva deveria acorda-los —
+     * o WAITBT so cobre event queue e nao captura nenhum deles. */
+    { static int sd = -1; if (sd < 0) sd = getenv("SYNCDBG") ? 1 : 0;
+      if (sd) {
+          static unsigned char seen[16][128];
+          unsigned t = (unsigned)ctx->thread_id & 15, ck = LV2_ARG_U32(ctx, 0) & 127;
+          if (!seen[t][ck]) {
+              seen[t][ck] = 1;
+              extern void ppu_dump_guest_stack(ppu_context*, const char*);
+              char tag[80];
+              snprintf(tag, sizeof tag, "condwait tid=%u cond=%u mutex=%u timeout=%llus",
+                       (unsigned)ctx->thread_id, LV2_ARG_U32(ctx, 0),
+                       c->mutex_id, (unsigned long long)(timeout / 1000000));
+              ppu_dump_guest_stack(ctx, tag);
+          } } }
     struct sys_cond_waiter waiter = {NULL, 0};
     struct sys_cond_waiter** tail = &c->waiters;
     while (*tail) tail = &(*tail)->next;
     *tail = &waiter;
+    waiters_total_add(1);   /* commitado antes de dormir: o wake-all o ve */
     int depth = m->lock_count;
     m->owner_tid = 0;
     m->lock_count = 0;
@@ -219,6 +243,7 @@ int64_t sys_cond_wait(ppu_context* ctx)
     struct sys_cond_waiter** link = &c->waiters;
     while (*link != &waiter) link = &(*link)->next;
     *link = waiter.next;
+    waiters_total_add(-1);
     cond_unlock(c);
     /* Re-acquiring counts as waiting on the mutex (sys_mutex_destroy). */
     __atomic_add_fetch(&m->waiters, 1, __ATOMIC_SEQ_CST);
@@ -249,6 +274,40 @@ static int64_t signal_cond(uint32_t id, int all)
 
 int64_t sys_cond_signal(ppu_context* ctx) { return signal_cond(LV2_ARG_U32(ctx, 0), 0); }
 int64_t sys_cond_signal_all(ppu_context* ctx) { return signal_cond(LV2_ARG_U32(ctx, 0), 1); }
+
+/* sys_cond_wake_all_kernel: acorda UM waiter de cada kernel cond que tenha
+ * waiter nao-sinalizado. Ponte para os sys_lwcond_signal* (ppu_sysprx.cpp):
+ * o Saint Seiya dorme os workers CRI (File Access 0-3 etc.) no KERNEL
+ * sys_cond_wait (infinito) e sinaliza pelo wrapper sysPrxForUser
+ * sys_lwcond_signal -- que era no-op aqui. Worker que viu o pedido antes de
+ * dormir processa (o "as vezes passa"); worker que dormiu primeiro fica
+ * preso para sempre (o load pende). Um spurious wakeup e inofensivo: o
+ * waiter re-avalia o predicate e volta a dormir. */
+void sys_cond_wake_all_kernel(void)
+{
+    if (waiters_total_get() <= 0) return;
+    int woke_any = 0;
+    for (int i = 0; i < SYS_COND_MAX; i++) {
+        sys_cond_info* c = &g_sys_conds[i];
+        if (!c->initialized || !c->active) continue;
+        cond_lock(c);
+        int selected = 0;
+        for (struct sys_cond_waiter* w = c->waiters; w; w = w->next) {
+            if (w->signalled) continue;
+            w->signalled = 1;
+            selected = 1;
+            woke_any = 1;
+            break;   /* signal (um waiter por cond por chamada) */
+        }
+        if (selected) cond_wake(c);
+        cond_unlock(c);
+    }
+    if (woke_any) {
+        static int _n = 0;
+        if (_n++ < 8)
+            fprintf(stderr, "[LWCOND] wake-all kernel conds: acordou waiter(s) #%d%c", _n, 10);
+    }
+}
 
 /* Preserve upstream's current broadcast fallback for signal_to. */
 int64_t sys_cond_signal_to(ppu_context* ctx) { return signal_cond(LV2_ARG_U32(ctx, 0), 1); }

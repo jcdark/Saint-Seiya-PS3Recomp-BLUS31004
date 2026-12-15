@@ -457,6 +457,49 @@ static void sys_lwmutex_unlock(ppu_context* ctx)
  * handshakes, not long-term blocking. sys_lwcond_t is 8 bytes: +0x00 u32
  * lwmutex EA, +0x04 u32 lwcond queue id. Titles read +0x00 themselves (an
  * lwcond whose lwmutex reads 0 is treated as invalid). */
+/* Ponte para os waiters do kernel cond (sys_cond.c, C): os sys_lwcond_signal*
+ * NAO sao mais no-ops. O Saint Seiya dorme os workers CRI no KERNEL
+ * sys_cond_wait e sinaliza por estes wrappers user-level -- com o no-op o
+ * sinal se perdia e o worker dormia para sempre (load da fase pendurado).
+ * Um spurious wakeup e inofensivo: o waiter re-avalia o predicate. */
+extern "C" void sys_cond_wake_all_kernel(void);
+
+/* PROBE dia 10 (temporio, chamado do lift ppu_recomp_001.cpp -- remover ao
+ * regenerar): cada write do gate 0x12B6DE0 em func_0037CD20 loga o valor e o
+ * lr do convidado. O gate=1 bloqueia o Server Manager para sempre ('AtomEx
+ * initialized twice') e com isso nenhuma voz de audio e processada. */
+extern "C" void ps3_cri_gate_probe(unsigned val, unsigned lr)
+{
+    static int _n = 0;
+    if (PS3_LOG_FIRST(_n, 12))
+        fprintf(stderr, "[CRIGATE] set gate=0x%02X lr=0x%08X%c", val & 0xFFu, lr, 10);
+}
+
+/* PROBE dia 11 (temporio, chamado do lift ppu_recomp_001.cpp -- remover ao
+ * regenerar): cadeia do processamento de comandos do CRI Atom.
+ * kind=1 func_003D68AC registro de server callback (val = hooks novos)
+ * kind=2 func_003D68AC registro (val = OPD candidato [r30+0])
+ * kind=3 func_003D6C40 dispatcher (val = hooks lidos)
+ * kind=4 func_003D6C40 slot executado (val = indice do slot)
+ * kind=5 func_003935E4 processador de comandos (val = count lido) */
+extern "C" void ps3_cri_srv_probe(unsigned kind, unsigned val)
+{
+    static int _n[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    static unsigned long _t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    static unsigned long _tick = 0;
+    if (kind >= 8) return;
+    if (!PS3_LOG_FIRST(_n[kind], 8)) {
+        /* depois das 8 primeiras: no maximo 1/s por kind */
+        unsigned long now = ++_tick;
+        if (now - _t[kind] < 17000) return;
+        _t[kind] = now;
+    }
+    static const char* nm[8] = {"", "register hooks", "register opd",
+                                "dispatch enter", "dispatch slot",
+                                "processor count", "", ""};
+    fprintf(stderr, "[CRISRV] %s: 0x%08X%c", nm[kind], val, 10);
+}
+
 static void sys_lwcond_create(ppu_context* ctx)
 {
     static uint32_t s_lwcond_id = 0x4C000000u;
@@ -467,9 +510,9 @@ static void sys_lwcond_create(ppu_context* ctx)
     ctx->gpr[3] = 0;
 }
 static void sys_lwcond_destroy(ppu_context* ctx)    { ctx->gpr[3] = 0; }
-static void sys_lwcond_signal(ppu_context* ctx)     { ctx->gpr[3] = 0; }
-static void sys_lwcond_signal_all(ppu_context* ctx) { ctx->gpr[3] = 0; }
-static void sys_lwcond_signal_to(ppu_context* ctx)  { ctx->gpr[3] = 0; }
+static void sys_lwcond_signal(ppu_context* ctx)     { sys_cond_wake_all_kernel(); ctx->gpr[3] = 0; }
+static void sys_lwcond_signal_all(ppu_context* ctx) { sys_cond_wake_all_kernel(); ctx->gpr[3] = 0; }
+static void sys_lwcond_signal_to(ppu_context* ctx)  { sys_cond_wake_all_kernel(); ctx->gpr[3] = 0; }
 /* Now that the lwmutex is REAL, a no-op wait that keeps holding it deadlocks the
  * signaler. Release the paired lwmutex, wait briefly, reacquire (poll-style: the
  * guest's while(!predicate) loop re-checks; signalers stay no-ops). Handles the
@@ -655,6 +698,16 @@ extern "C" void np_score_register_ctx(void);   /* libs/network/sceNpScore.c */
 extern "C" void cellSpurs_register_ctx_handlers(void); /* libs/spurs/cellSpurs.c */
 extern "C" void cellSaveData_register_ctx_handlers(void); /* libs/system/cellSaveData.c */
 extern "C" void avconf_register_ctx(void);     /* libs/misc/cellAvconfExt.c */
+extern "C" void cellAudio_register_ctx(void);  /* libs/audio/cellAudio.c: AddData (volume em f1) */
+extern "C" void cellAudio_register_shunt(void); /* libs/audio/cellAudio.c: shunt do client (dia 16) */
+
+/* Ponte C->C++ do SHUNT (dia 16): o cellAudio.c é C e o lift é C++ (símbolo
+ * mangled) -- a chamada do start do singleton passa por aqui. */
+void func_002BE04C(ppu_context*);   /* lift, chunk 001 -- linkage C++ */
+extern "C" void cellAudio_shunt_call_start(ppu_context* ctx)
+{
+    func_002BE04C(ctx);
+}
 static uint32_t g_net_errno_ea = 0;
 static void hle_net_errno_loc(ppu_context* ctx)
 {
@@ -993,6 +1046,14 @@ extern "C" void ppu_sysprx_register(void)
     cellSpurs_register_ctx_handlers();
     /* cellVideoOutSetGamma's float argument is in f1. */
     avconf_register_ctx();
+    /* cellAudioAddData (0xDAB029AA): o produtor do ring de áudio; volume em f1.
+     * O BLUS31004 importa a função e sem o handler o dispatcher finge CELL_OK
+     * e o port fica mudo (peaks 0.0000). */
+    cellAudio_register_ctx();
+    /* cellAudioPortStart ctx handler com o gatilho do SHUNT (dia 16): executa
+     * o start do singleton do client de áudio (func_002BE04C) no 5o PortStart
+     * quando PS3_AUDIO_SHUNT=1 -- o jogo nunca instancia o client sozinho. */
+    cellAudio_register_shunt();
     /* sys_net offline model (NIDs from PSL1GHT libnet exports). Covers every
      * sys_net NID LBP imports so none fall to the unresolved-NID default. */
     ps3_hle_register_ctx(0x6005CDE1u, "_sys_net_errno_loc",     hle_net_errno_loc);

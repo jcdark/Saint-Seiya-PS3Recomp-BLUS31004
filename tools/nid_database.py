@@ -191,6 +191,8 @@ _BUILTIN_FUNCTIONS: list[tuple[str, str]] = [
     ("cellAudio", "cellAudioRemoveNotifyEventQueue"),
     ("cellAudio", "cellAudioSetPortLevel"),
     ("cellAudio", "cellAudioCreateNotifyEventQueue"),
+    # 0xDAB029AA: importada pelo BLUS31004; era o NID sem nome do imports.json
+    ("cellAudio", "cellAudioAddData"),
 
     # ---- cellSpurs ----
     ("cellSpurs", "cellSpursInitialize"),

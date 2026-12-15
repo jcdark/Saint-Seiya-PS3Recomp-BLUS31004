@@ -81,6 +81,22 @@ __attribute__((weak)) FILE* ppu_cellfs_file_for_fd(int fd) { (void)fd; return NU
 
 static FILE* sys_fs_bridge_file(int fd) { return ppu_cellfs_file_for_fd(fd); }
 
+/* Rename no Windows recusa o arquivo com handle aberto; o LV2 renomeia sem
+ * se importar. A versao forte (ppu_fs.cpp) fecha os FILE* da tabela de fds
+ * que apontam para os caminhos do rename; o absent mantem fixtures linkando
+ * sem o ppu_fs.cpp. Mesmo padrao do ppu_cellfs_file_for_fd acima. */
+#ifdef _MSC_VER
+int ppu_fs_close_host_paths_absent(const char* a, const char* b) { (void)a; (void)b; return 0; }
+int ppu_fs_close_host_paths(const char* a, const char* b);
+#  ifdef _M_IX86
+#    pragma comment(linker, "/alternatename:_ppu_fs_close_host_paths=_ppu_fs_close_host_paths_absent")
+#  else
+#    pragma comment(linker, "/alternatename:ppu_fs_close_host_paths=ppu_fs_close_host_paths_absent")
+#  endif
+#else
+__attribute__((weak)) int ppu_fs_close_host_paths(const char* a, const char* b) { (void)a; (void)b; return 0; }
+#endif
+
 /* Exposed to ppu_fs so its allocator does not hand out a number this table
  * already owns (and vice versa in sys_fs_open below): two live fds with one
  * number are exactly the split this bridge papers over. */
@@ -1103,8 +1119,23 @@ int64_t sys_fs_rename(ppu_context* ctx)
     sys_fs_translate_path(old_ps3, old_host, sizeof(old_host));
     sys_fs_translate_path(new_ps3, new_host, sizeof(new_host));
 
-    if (rename(old_host, new_host) != 0)
+    /* Este rename era totalmente silencioso: uma falha (ex.: o .tmp do
+     * instalador do BLUS31004 ainda aberto por um fd) nao deixava rastro e o
+     * titulo seguia "concluido" sem o arquivo final, girando em retry.
+     * Log de chamada + resultado, handles fechados e destino sobrescrito
+     * (semantica PS3; o rename() do Windows recusa destino existente). */
+    {
+        int fechados = ppu_fs_close_host_paths(old_host, new_host);
+        fprintf(stderr, "[fs] rename '%s' -> '%s'%s\n", old_ps3, new_ps3,
+                fechados ? " (fechados fds abertos no caminho)" : "");
+    }
+    remove(new_host);
+
+    if (rename(old_host, new_host) != 0) {
+        fprintf(stderr, "[fs] rename FAIL '%s' -> '%s': %s\n",
+                old_host, new_host, strerror(errno));
         return (int64_t)(int32_t)CELL_ENOENT;
+    }
 
     return CELL_OK;
 }

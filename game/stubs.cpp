@@ -1,0 +1,135 @@
+/*
+ * ps3recomp game project -- game-specific hooks and overrides.
+ *
+ * main.cpp is the runner and is game-agnostic. This file is where a port puts
+ * everything that is not: the PRX loading hook it must answer, overrides for
+ * firmware functions the HLE library gets wrong for this title, and patches
+ * over recompiled code.
+ *
+ * It starts out as the empty version of all of that, which is what a game with
+ * no lifted PRX and no overrides needs.
+ */
+
+#include <cstdio>
+#include <cstring>
+
+#include "ps3emu/ps3types.h"
+#include "ps3emu/error_codes.h"
+
+/* ---------------------------------------------------------------------------
+ * PRX loading
+ *
+ * main.cpp calls this once, after the lifted function table is registered and
+ * vm_base is live, before the game runs. A title that lifts a real system PRX
+ * -- libsre, which is cellSpurs and cellSync -- loads its image into guest RAM
+ * here and registers its exports. Most ports never need to: the HLE library
+ * answers those modules instead.
+ * -----------------------------------------------------------------------*/
+
+extern "C" void ps3_load_prx_modules(void)
+{
+}
+
+/* ---------------------------------------------------------------------------
+ * Example: Override a specific NID
+ *
+ * The module system resolves function imports by NID.  To replace a default
+ * HLE stub with custom logic, register your function at init time.
+ * -----------------------------------------------------------------------*/
+
+/*
+ * Example: override cellGcmSetFlipMode (NID 0xA53D12AE) to force vsync.
+ *
+ *   static void my_cellGcmSetFlipMode(u32 mode)
+ *   {
+ *       printf("[hook] cellGcmSetFlipMode: forcing VSYNC (was %u)\n", mode);
+ *       // Force vsync regardless of what the game requested
+ *       cellGcmSetFlipMode(CELL_GCM_DISPLAY_VSYNC);
+ *   }
+ *
+ * Then in your init code:
+ *
+ *   ps3::modules::override_nid(0xA53D12AE,
+ *       reinterpret_cast<void*>(my_cellGcmSetFlipMode));
+ */
+
+/* ---------------------------------------------------------------------------
+ * Example: Hook into module loading
+ *
+ * You can intercept cellSysmoduleLoadModule to perform custom actions
+ * when a particular module is loaded.
+ * -----------------------------------------------------------------------*/
+
+/*
+ *   static s32 my_loadmodule_hook(u16 id)
+ *   {
+ *       printf("[hook] Module 0x%04X loaded\n", id);
+ *
+ *       if (id == CELL_SYSMODULE_AUDIO) {
+ *           // Perform custom audio backend initialization
+ *           init_my_audio_backend();
+ *       }
+ *
+ *       // Call the original implementation
+ *       return cellSysmoduleLoadModule(id);
+ *   }
+ */
+
+/* ---------------------------------------------------------------------------
+ * Game-specific patches
+ *
+ * Sometimes you need to patch recompiled code at specific addresses.
+ * Use the patch system to modify behavior without editing generated code.
+ * -----------------------------------------------------------------------*/
+
+/*
+ *   // Skip an integrity check at guest address 0x00812FA0
+ *   ps3::patches::nop_range(0x00812FA0, 0x00812FB0);
+ *
+ *   // Replace a function call with a direct return
+ *   ps3::patches::force_return(0x009A1000, 0);  // return 0
+ */
+
+/* ---------------------------------------------------------------------------
+ * Relator de crash nativo (Windows): imprime o offset do RIP dentro do exe
+ * para simbolizar contra o .map do link. Registrado como VEH por ultimo
+ * (0 = fim da lista), so observa: Access Violation / stack overflow seguem
+ * para o filtro do runtime, que faz o flush do log, e o processo morre.
+ * -----------------------------------------------------------------------*/
+#ifdef _WIN32
+#include <windows.h>
+
+static LONG WINAPI relatar_crash_vep(PEXCEPTION_POINTERS ep)
+{
+    PEXCEPTION_RECORD rec = ep->ExceptionRecord;
+    if (rec->ExceptionCode == 0xC0000005 /* access violation */ ||
+        rec->ExceptionCode == 0xC00000FD /* stack overflow */) {
+        HMODULE mod    = GetModuleHandleA(nullptr);
+        uintptr_t base = (uintptr_t)mod;
+        uintptr_t rip  = (uintptr_t)ep->ContextRecord->Rip;
+        uintptr_t ea   = (uintptr_t)rec->ExceptionAddress;
+        MEMORY_BASIC_INFORMATION mbi_rip{}, mbi_ea{};
+        int dentro_arena = (ea >= base + 0x10000000); /* fora do modulo = suspeito */
+        VirtualQuery((LPCVOID)ea, &mbi_ea, sizeof mbi_ea);
+        VirtualQuery((LPCVOID)rip, &mbi_rip, sizeof mbi_rip);
+        fprintf(stderr,
+                "\n[CRASH] exc=0x%08lX acesso=%s endereco=%p tid=%lu\n"
+                "[CRASH] base=%p | ExceptionAddress=%p (exe+0x%llX, estado=%08lX) | RIP=%p (exe+0x%llX, estado=%08lX)\n",
+                (unsigned long)rec->ExceptionCode,
+                rec->ExceptionInformation[0] == 0 ? "LEITURA" :
+                rec->ExceptionInformation[0] == 1 ? "ESCRITA"  : "outro",
+                (void*)(uintptr_t)rec->ExceptionInformation[1],
+                GetCurrentThreadId(),
+                (void*)base,
+                (void*)ea, (unsigned long long)(ea - base), (unsigned long)mbi_ea.State,
+                (void*)rip, (unsigned long long)(rip - base), (unsigned long)mbi_rip.State);
+        fflush(stderr);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static const int _reg_crash_reporter = [] {
+    AddVectoredExceptionHandler(0, relatar_crash_vep);
+    return 0;
+}();
+#endif

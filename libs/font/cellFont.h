@@ -159,6 +159,14 @@ s32 cellFontGetRenderCharGlyphMetricsVertical(CellFont* font, u32 code,
 
 s32 cellFontSetupRenderScalePixel(CellFont* font, float w, float h);
 
+/* Variantes importadas pelo BLUS31004 que o modulo ainda nao tinha */
+s32 cellFontInitLibraryFreeTypeWithRevision(u32 revision, const CellFontConfig* config,
+                                            CellFontLibrary* library);
+s32 cellFontSetScalePoint(CellFont* font, float w, float h);
+s32 cellFontSetResolutionDpi(CellFont* font, u32 dpi);
+s32 cellFontRenderSurfaceInit(CellFontRenderSurface* surface, u32 widthByte, u32 height,
+                              u32 pixelSize);
+
 #ifdef __cplusplus
 }
 #endif

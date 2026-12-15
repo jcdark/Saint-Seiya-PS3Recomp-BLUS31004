@@ -314,6 +314,47 @@ extern "C" FILE* ppu_cellfs_file_for_fd(int fd)
     return fd_file(fd);
 }
 
+/* Rename pede handles livres: o Windows recusa rename()/MoveFile com o
+ * arquivo aberto, e o LV2 do PS3 renomeia sem se importar com handles. O
+ * instalador do BLUS31004 renomeia resource.cpk.tmp -> resource.cpk com o
+ * .tmp ainda aberto por um fd desta tabela -- a falha silenciosa deixava o
+ * cpk final para sempre inexistente e o titulo girava em retry sem o pacote
+ * de recursos. Fecha os FILE* cujo caminho host resolvido bate com um dos
+ * dois alvos (separadores e caixa normalizados); retorna quantos fechou. */
+static void fs_normkey(char* p)
+{
+    for (; *p; p++) {
+        if (*p == '\\') *p = '/';
+        else if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
+    }
+}
+extern "C" int ppu_fs_close_host_paths(const char* host_a, const char* host_b)
+{
+    if ((!host_a || !*host_a) && (!host_b || !*host_b)) return 0;
+    char ka[1024] = "", kb[1024] = "";
+    if (host_a && *host_a) { strncpy(ka, host_a, sizeof ka - 1); fs_normkey(ka); }
+    if (host_b && *host_b) { strncpy(kb, host_b, sizeof kb - 1); fs_normkey(kb); }
+    int fechados = 0;
+    for (int i = 0; i < FS_MAX; i++) {
+        FILE* f = __atomic_load_n(&g_files[i], __ATOMIC_ACQUIRE);
+        if (!f) continue;
+        char h[1100];
+        host_path(h, sizeof h, g_fd_path[i]);
+        fs_normkey(h);
+        if ((ka[0] && strcmp(h, ka) == 0) || (kb[0] && strcmp(h, kb) == 0)) {
+            FILE* esperado = f;
+            if (__atomic_compare_exchange_n(&g_files[i], &esperado, (FILE*)nullptr,
+                                            false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                fclose(f);
+                fprintf(stderr, "[fs] rename: fechado fd %d aberto no caminho do rename (%s)\n",
+                        i, g_fd_path[i]);
+                ++fechados;
+            }
+        }
+    }
+    return fechados;
+}
+
 /* ---- handlers ---- */
 static void cellFsOpen(ppu_context* ctx)
 {
@@ -322,6 +363,20 @@ static void cellFsOpen(ppu_context* ctx)
     uint32_t flags  = (uint32_t)ctx->gpr[4];
     uint32_t fd_ptr = (uint32_t)ctx->gpr[5];
     host_path(hpath, sizeof hpath, gpath);
+
+    /* PS3_HIDE_FILE=<substring>: faz o open falhar com ENOENT para qualquer
+     * path convidado contendo a substring. Diagnostico/contencao: esconder um
+     * movie cujo pipeline trava (o audio sem consumidor enche o ring do Mana)
+     * para exercitar o caminho de erro do jogo. */
+    { static char _hide[256]; static int _hi = -1;
+      if (_hi < 0) { const char* e = getenv("PS3_HIDE_FILE");
+                     _hi = e && *e ? 1 : 0;
+                     if (_hi) snprintf(_hide, sizeof _hide, "%s", e); }
+      if (_hi && strstr(gpath, _hide)) {
+          fprintf(stderr, "[fs] HIDE: '%s' -> ENOENT (PS3_HIDE_FILE)\n", gpath);
+          ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_ENOENT;
+          return;
+      } }
 
     /* NPDRM: see the note in sys_fs.c -- an EDAT is decrypted once into a cache
      * file and that is opened in its place. */

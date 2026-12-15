@@ -830,6 +830,214 @@ u32 cellGcmGetFlipStatus(void)
       if (fd && PS3_LOG_FIRST(n, 24))
           fprintf(stderr, "[FLIP] GetFlipStatus -> %u (0=DONE 1=WAITING)%c",
                   s_flip_status, 10); }
+    /* AUDIOFIX=1 (fix do dia 11): o servidor CRI do titulo nunca drena a
+     * lista de comandos de audio (count 0x12B6F40 fica em 1 a sessao
+     * inteira) porque o callback registrado na init nao desfila no
+     * dispatcher do server. Enquanto a raiz nao esta isolada, o host executa
+     * o processador func_003935E4 (OPD 0x124CC90, TOC 0x12ABB50) no ritmo
+     * dos polls de flip -- o mesmo mecanismo dos callbacks de vblank. Roda
+     * mesmo sem LOADDBG.
+     *
+     * Boot 94 provou que o processador DRENA a lista (count 1 -> 0,
+     * cmdlist vazia), mas o comando pendente era o proprio init do CRI e
+     * ele roda com o gate [0x12B6DE0] JÁ em 1 (setado pelo wait da init
+     * antes do processamento) -- o handler rejeita init duplicada
+     * (E2010021506) e descarta o comando SEM inicializar o sistema de
+     * vozes. Correcao: zerar o gate antes do processamento; o proprio
+     * handler de init o restaura no fim. */
+    { static int af = -1; if (af < 0) af = getenv("AUDIOFIX") ? 1 : 0;
+      if (af) {
+          static unsigned long afn = 0;
+          /* AUDIOFIX v3: o dispatcher de callbacks do server CRI (func_003D6C40)
+           * roda a cada tick (prova boot 94: 'dispatch enter' x5), mas os 8
+           * slots [0x184C740+i*4] estao vazios -- o register do CRI
+           * (func_003D68AC) incrementa hooks sem gravar slots e a task
+           * func_003D6480 nunca roda (nenhum thread novo criado, handle
+           * [0x184C784]=0). Grava manualmente os 3 OPDs dos callbacks do
+           * Atom server (exatamente o que func_003D6480 gravaria:
+           * 0x124F430=func_003D7068, 0x124F438=func_003D71A0,
+           * 0x124F440=func_003D71C4) para o dispatcher executa-los por tick. */
+          if ((afn++ % 300) == 0) {
+              if (vm_read32(0x12B6F40u) != 0) {
+                  static int _aflog = 0;
+                  extern int ppu_guest_call_ct_checked(uint32_t, uint32_t,
+                      uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                      uint64_t, uint64_t, uint64_t, uint64_t*);
+              uint32_t gate_antes = vm_read32(0x12B6DE0u);
+              uint32_t cmdlist    = vm_read32(0x12B6F50u);
+              /* AUDIOFIX v8: ordem definitiva. O handler precisa da cadeia
+               * INTACTA (v7 provou: depois do dreno a carga e no-op). E o
+               * teardown da flag44 desfaz o re-registro (v6 provou). Entao:
+               * 1) zera flag44 (teardown nunca roda);
+               * 2) handler com a cadeia intacta (processa e re-registra);
+               * 3) dreno so unlinka;
+               * 4) forcas de estado pos-init. */
+              { uint32_t load = vm_read32(cmdlist + 0x04);
+                fprintf(stderr, "[AUDIOFIX] cmd %08X carga %08X: %08X %08X %08X %08X %08X %08X %08X %08X%c",
+                        cmdlist, load,
+                        load ? vm_read32(load + 0x00) : 0,
+                        load ? vm_read32(load + 0x04) : 0,
+                        load ? vm_read32(load + 0x08) : 0,
+                        load ? vm_read32(load + 0x0C) : 0,
+                        load ? vm_read32(load + 0x10) : 0,
+                        load ? vm_read32(load + 0x14) : 0,
+                        load ? vm_read32(load + 0x18) : 0,
+                        load ? vm_read32(load + 0x1C) : 0, 10);
+                vm_write32(0x12B6DE0u, 0);   /* handler de init exige gate==0 */
+                vm_write32(0x12B6F44u, 0);   /* teardown da flag44 nao roda */
+                /* 1) handler real com a cadeia intacta */
+                uint64_t hres = 0;
+                int hok = 0;
+                if (load)
+                    hok = ppu_guest_call_ct_checked(0x003BE86Cu, 0x012ABB50u,
+                                                    load, 0, 0, 0, 0, 0, 0, 0,
+                                                    &hres);
+                /* 2) dreno normal: unlink e zera count */
+                uint64_t res = 0;
+                int ok = ppu_guest_call_ct_checked(0x003935E4u, 0x012ABB50u,
+                                                   0, 0, 0, 0, 0, 0, 0, 0, &res);
+                /* 3) rede de seguranca: estado pos-init */
+                if (vm_read32(0x12B6F40u) == 0) {
+                    vm_write32(0x12B6DE0u, 1);      /* lib inicializada */
+                    vm_write32(0x12B6D00u, 1);      /* tick do server ativo */
+                    vm_write32(0x184C740u, 0x0124F430u); /* opd do Atom (func_003D7068) */
+                }
+                fprintf(stderr, "[AUDIOFIX] handler+dreno: handler_ok=%d hr3=0x%llX ok=%d pos: gate=%u d00=%u atominit=%08X hooks=%u base_opd=%08X count=%u%c",
+                        hok, (unsigned long long)hres, ok,
+                        vm_read32(0x12B6DE0u), vm_read32(0x12B6D00u),
+                        vm_read32(0x12B6D6Cu), vm_read32(0x12B7400u),
+                        vm_read32(0x184C740u), vm_read32(0x12B6F40u), 10); }
+              }
+          } } }
+    /* LOADDBG=1: amostra 1x/s os globals do pipeline do loader CRI. O load da
+     * fase pendura esperando o CRI; ver se a fila de comandos (0x12B6F40 =
+     * head lido pelo poll da main func_003931F8, 0x12B6F44 = progresso escrito
+     * no caminho "processou comando") e a fila de jobs (0x12B7CC8/0x12B7CD0)
+     * congelam separa "fila nao anda" de "anda e nunca satisfaz". */
+    { static int ld = -1; if (ld < 0) ld = getenv("LOADDBG") ? 1 : 0;
+      if (ld) {
+          static unsigned long n = 0;
+          if ((n++ % 17000) == 0) {
+              fprintf(stderr, "[LOADDBG] cmd=%u/%u (0x12B6F40/44) jobq=%u@%08X mb=%u,%u%c",
+                      vm_read32(0x12B6F40u), vm_read32(0x12B6F44u),
+                      vm_read32(0x12B7CD0u), vm_read32(0x12B7CC8u),
+                      vm_read32(0x12B7378u), vm_read32(0x12B737Cu), 10);
+              /* Gate do Server Manager (func_0037CD20): != 0 = 'AtomEx
+               * initialized twice' -> NENHUM comando processado -> sem vozes
+               * -> sem som. Lista de comandos pendentes: 0x12B6F50. */
+              fprintf(stderr, "[LOADDBG] gate=0x%02X (0x12B6DE0) cmdlist=0x%08X (0x12B6F50)%c",
+                      vm_read32(0x12B6DE0u) & 0xFFu, vm_read32(0x12B6F50u), 10);
+              /* Flags do loop do Server Manager (func_00367DA8): [0x12B6D00]
+               * == 0 faz o loop SAIR CEDO (sem submit de jobs = comandos
+               * nunca convergem para a job chain = sem som). */
+              fprintf(stderr, "[LOADDBG] loop d00=%u d2c=%u d30=%u (0x12B6D00/2C/30) atominit=%u waitval=%u (0x12B6D6C/EBC)%c",
+                      vm_read32(0x12B6D00u), vm_read32(0x12B6D2Cu),
+                      vm_read32(0x12B6D30u), vm_read32(0x12B6D6Cu),
+                      vm_read32(0x12B6EBCu), 10);
+              /* CRISRV (dia 11, struct CORRETA): base do dispatcher/register do
+               * server CRI = 0x1850000 - 0x3970 = 0x184C690. [0x184C6D4] =
+               * handle da task; com handle != 0 o dispatcher (func_003D6C40)
+               * SEMPRE chama func_003D6634(task) que executa [task+0x10]
+               * ([task+0x14]) por tick -- o caminho dos "8 slots" e dead code
+               * com task viva. [0x184C740] = opd base gravado pelo register do
+               * Atom; [0x184C6B0] = pend# da lista pendente. */
+              { uint32_t task = vm_read32(0x184C6D4u);
+                uint32_t cb    = task ? vm_read32(task + 0x10) : 0;
+                /* CMDUMP (dia 12): struct do comando pendente na lista do CRI
+               * (0x12B6F50 = head). type decide init/finalize no handler
+               * func_003BC2D0 (switch 21/17/2/1). */
+              { uint32_t cmd = vm_read32(0x12B6F50u);
+                if (cmd) {
+                    fprintf(stderr, "[LOADDBG] cmd %08X: %08X %08X %08X %08X %08X %08X %08X %08X%c",
+                            cmd,
+                            vm_read32(cmd + 0x00), vm_read32(cmd + 0x04),
+                            vm_read32(cmd + 0x08), vm_read32(cmd + 0x0C),
+                            vm_read32(cmd + 0x10), vm_read32(cmd + 0x14),
+                            vm_read32(cmd + 0x18), vm_read32(cmd + 0x1C), 10);
+                } }
+              fprintf(stderr, "[LOADDBG] crisrv hooks=%u task=%08X cb_opd=%08X cb_code=%08X arg=%08X base_opd=%08X pend=%u srv=%08X%c",
+                        vm_read32(0x12B7400u), task, cb,
+                        cb ? vm_read32(cb) : 0,
+                        task ? vm_read32(task + 0x14) : 0,
+                        vm_read32(0x184C740u), vm_read32(0x184C6B0u),
+                        vm_read32(0x1844078u), 10); }
+              /* DIA 14: a cadeia do som é client -> iterador func_0036E77C ->
+               * start func_002BE04C (CreateNotifyEventQueue + thread
+               * func_002BE5B8) -> mix -> cellAudioAddData. O boot 110 não teve
+               * NENHUMA linha de CreateNotifyEventQueue (que loga), logo o
+               * start do client NUNCA rodou. Instrumentar por quê: (a) args do
+               * init-guard func_0036E340 (ele lê [0x12B7224] e o config
+               * [0x12B6D6C]); (b) campos da jobqueue srv setados pelo
+               * func_003D6268 (body OPD +0x30/34, prio +0x18, state +0x100,
+               * pend +0x104, item +0x38); (c) scan 1x/min do heap por
+               * instâncias com ponteiro pra vtable do client (0x1245520). */
+              { uint32_t srv14 = vm_read32(0x1844078u);
+                fprintf(stderr, "[LOADDBG] dia14 cfg=%08X g7224=%08X g7214=%08X g7218=%08X g721c=%08X jobq_st=%08X jobq_pend=%u item=%08X body=%08X,%08X prio=%04X%c",
+                        vm_read32(0x12B6D6Cu), vm_read32(0x12B7224u),
+                        vm_read32(0x12B7214u), vm_read32(0x12B7218u),
+                        vm_read32(0x12B721Cu),
+                        srv14 ? vm_read32(srv14 + 0x100) : 0,
+                        srv14 ? vm_read32(srv14 + 0x104) : 0,
+                        srv14 ? vm_read32(srv14 + 0x38) : 0,
+                        srv14 ? vm_read32(srv14 + 0x30) : 0,
+                        srv14 ? vm_read32(srv14 + 0x34) : 0,
+                        srv14 ? (vm_read32(srv14 + 0x18) & 0xFFFFu) : 0, 10);
+                if ((n % 30) == 1) {
+                    unsigned found = 0;
+                    /* A alocação do jogo (sys_memory 0xAA00000 @0x11000000) vai
+                     * até 0x1BA00000 -- o primeiro scan (só até 0x15000000) não
+                     * achou nada; varrer o heap INTEIRO por qualquer OPD da
+                     * vtable (0x1245520..0x1245588). */
+                    for (uint32_t a = 0x11000000u; a < 0x1BA00000u; a += 4) {
+                        uint32_t v = vm_read32(a);
+                        if (v >= 0x1245520u && v <= 0x1245588u) {
+                            uint32_t w = vm_read32(a + 0x34);   /* bytes +34..+37 (BE) */
+                            fprintf(stderr, "[LOADDBG] dia14 CLIENT @%08X vt=%08X: +04=%08X +08=%08X +0C=%08X +14=%08X +34=%08X bytes34..37=%02X %02X %02X %02X%c",
+                                    a, v, vm_read32(a + 0x04), vm_read32(a + 0x08),
+                                    vm_read32(a + 0x0C), vm_read32(a + 0x14),
+                                    w, (w >> 24) & 0xFFu, (w >> 16) & 0xFFu,
+                                    (w >> 8) & 0xFFu, w & 0xFFu, 10);
+                            found++;
+                        }
+                    }
+                    if (!found)
+                        fprintf(stderr, "[LOADDBG] dia14 scan: nenhum client da vtable 0x1245520..88 no heap 0x11000000-0x1BA00000%c", 10);
+                } }
+              /* GATEFIX=1 (experimento do dia 10): forca o gate a 0 a cada
+               * amostra (1/s). Se os comandos do audio fluirem com o gate
+               * aberto, o bloqueio real e o gate -- e o fix de raiz e achar
+               * o que o server espera para limpa-lo (a completion do job
+               * SPU da operacao). */
+              { static int gf = -1; if (gf < 0) gf = getenv("GATEFIX") ? 1 : 0;
+                if (gf) vm_write32(0x12B6DE0u, 0); }
+              /* PCs dos threads CRI (do ultimo HLE de cada um): o Server
+               * Manager (tid=11) circula pelo processador de comandos
+               * (func_0037CD20 -> func_003935E4, faixa 0x37C-0x393) ou so
+               * pelo caminho de jobs (0x3B8-0x3BC)? Separar isso decide o
+               * fix do som: comandos nao processados vs processados e
+               * falhando no meio. */
+              { extern unsigned ppu_thread_prof_pc(unsigned);
+                fprintf(stderr, "[LOADDBG] pcs:");
+                for (u32 t = 5; t <= 16; t++)
+                    fprintf(stderr, " t%u=0x%08X", t, ppu_thread_prof_pc(t));
+                fprintf(stderr, "%c", 10); }
+              /* LOADDBG_STRUCT=1: hexdump das structs dos threads CRI (1/s) --
+               * File Access 0 (tid=5, arg=0x184CD60) e Server Manager
+               * (tid=11, arg=0x184C7E0). As filas de pedidos de leitura vivem
+               * nessas structs; vazias = os comandos de IO nunca chegam. */
+              { static int sd = -1; if (sd < 0) sd = getenv("LOADDBG_STRUCT") ? 1 : 0;
+                if (sd) {
+                    static const u32 eas[3] = { 0x184CD60u, 0x184C7E0u, 0x12B7A18u };
+                    static const char* nm[3] = { "fa0", "sm ", "fq " };
+                    for (int s2 = 0; s2 < 3; s2++) {
+                        fprintf(stderr, "[LOADDBG] %s @%08X:", nm[s2], eas[s2]);
+                        for (int w = 0; w < 16; w++)
+                            fprintf(stderr, " %08X", vm_read32(eas[s2] + (u32)(w * 4)));
+                        fprintf(stderr, "%c", 10);
+                    }
+                } }
+          }
+      } }
     if (s_flip_pacing != 0) gcm_flip_adaptive_poll();
     return s_flip_status;
 }

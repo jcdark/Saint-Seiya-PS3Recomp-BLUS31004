@@ -8,6 +8,7 @@
  */
 
 #include "cellL10n.h"
+#include "../../runtime/ppu/ppu_memory.h"   /* GUEST_PTR, vm_write32: EA -> host */
 #include <stdio.h>
 #include <string.h>
 
@@ -550,4 +551,44 @@ s32 l10n_convert_str(s32 src_code, const void* src, u32* src_len,
     s32 rc = l10n_convert((u32)src_code, src, *src_len,
                           (u32)dst_code, dst, out_len, dst_len);
     return rc;
+}
+
+/* ------------------------------------------------------------------------
+ * SJISstoUCS2s: SJIS (string) para UCS2, usada pelo CRIWARE do BLUS31004
+ * (log: [hle] UNRESOLVED NID 0xF9B1896D). Assinatura RPCS3: o destino entra
+ * como PONTEIRO-PARA-PONTEIRO em EA de convidado (o slot guarda o cursor do
+ * buffer e a funcao o devolve avancado). Toda leitura/escrita passa por
+ * GUEST_PTR/vm_write32 -- EA cru nao e ponteiro de host. ASCII e katakana
+ * half-width saem exatos; leads de 2 bytes viram '?' por enquanto (a
+ * dublagem PT-BR nao depende de kanji).
+ * ---------------------------------------------------------------------- */
+s32 SJISstoUCS2s(const u8* sjis_ea, u16** ucs2_slot_ea, s32 count)
+{
+    const u8* src = GUEST_PTR(sjis_ea, const u8*);
+    u16** slot = GUEST_PTR(ucs2_slot_ea, u16**);
+    if (!src || !slot) return 0;
+    u32 ea_dst = (u32)(uintptr_t)*slot; /* EA do buffer de destino, lido do slot */
+    if (!ea_dst) return 0;
+    u16* dst = GUEST_PTR((u16*)(uintptr_t)ea_dst, u16*);
+    if (count < 0 || count > (1 << 20)) count = 1 << 20;
+    s32 escritos = 0;
+    while (*src && escritos < count) {
+        u8 b = *src;
+        if (b < 0x80) {
+            dst[escritos++] = (u16)b;
+            src++;
+        } else if (b >= 0xA1 && b <= 0xDF) {
+            dst[escritos++] = (u16)(0xFF61 + (b - 0xA1));
+            src++;
+        } else if ((b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xEF)) {
+            if (!src[1]) break;
+            dst[escritos++] = 0x003F; /* '?' no lugar do kanji (por enquanto) */
+            src += 2;
+        } else {
+            dst[escritos++] = 0x003F;
+            src++;
+        }
+    }
+    vm_write32((u32)(uintptr_t)ucs2_slot_ea, ea_dst + (u32)escritos * 2);
+    return escritos;
 }

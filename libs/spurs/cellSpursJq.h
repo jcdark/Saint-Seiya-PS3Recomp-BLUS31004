@@ -107,6 +107,16 @@ s32 cellSpursJobQueueTryWait(CellSpursJobQueue* jq, CellSpursJobId id);
 s32 cellSpursJobQueueGetCount(CellSpursJobQueue* jq, u32* count);
 s32 cellSpursJobQueueSemaphoreTryAcquire(CellSpursJobQueue* jq);
 
+/* Variantes importadas pelo BLUS31004 (CRI Server Manager usa Job Queue no boot) */
+s32 _cellSpursCreateJobQueueWithJobDescriptorPool(void* spurs, CellSpursJobQueue* jq,
+                                                  const CellSpursJobQueueAttribute* attr,
+                                                  const void* jobDescriptorPool, u32 poolSize);
+s32 _cellSpursJobQueuePort2PushJobBody(CellSpursJobQueuePort* port, const void* jobBody,
+                                       u32 jobSize);
+s32 _cellSpursJobQueuePort2CopyPushJobBody(CellSpursJobQueuePort* port, const void* jobBody,
+                                           u32 jobSize, u32 copySize);
+s32 cellSpursJobQueuePort2Sync(CellSpursJobQueuePort* port);
+
 #ifdef __cplusplus
 }
 #endif

@@ -2479,12 +2479,18 @@ s32 cellSpursEventFlagSet(CellSpursEventFlag* eventFlag, u16 bits)
     if (!sync)
         return CELL_SPURS_TASK_ERROR_STAT;
 
-    { static unsigned _n=0; if (_n++ < 40 || (_n%1000)==0)   /* unsigned: periodic, wrapping is defined */
+    { static unsigned _n=0; if (_n++ < 40 || (_n%1000)==0) {  /* unsigned: periodic, wrapping is defined */
+        /* Quem sinaliza importa: o player de movie do BLUS31004 cria um taskset
+         * de 3 tasks e as sinais param -- sem o caller nao se descobre QUE
+         * thread do titulo deveria sinalizar e nao sinaliza. */
+        extern void ppu_guest_caller(char* out, size_t n);
+        char quem[64]; ppu_guest_caller(quem, sizeof quem);
         fprintf(stderr, "[cellSpurs] EventFlagSet#%u flagEA=0x%08X bits=0x%04X "
-                "events=0x%04X used=0x%04X pend=0x%04X mode=0x%04X\n",
+                "events=0x%04X used=0x%04X pend=0x%04X mode=0x%04X tid=%lu por=%s\n",
                 _n, ea, (unsigned)bits,
                 vm_read16(ea + EF_EVENTS), vm_read16(ea + EF_SPU_USED_SLOTS),
-                vm_read16(ea + EF_SPU_PENDING_RECV), vm_read16(ea + EF_SPU_WAIT_MODE)); }
+                vm_read16(ea + EF_SPU_PENDING_RECV), vm_read16(ea + EF_SPU_WAIT_MODE),
+                (unsigned long)GetCurrentThreadId(), quem); } }
 
     ef_lock(sync);
     spurs_ef_set_locked(ea, bits);
@@ -2568,12 +2574,14 @@ s32 cellSpursEventFlagWait(CellSpursEventFlag* eventFlag, u16* bits,
             if (++waits % 500 == 0) {
                 static int _n = 0;
                 if (_n < 24) { _n++;
+                    extern void ppu_guest_caller(char* out, size_t n);
+                    char quem[64]; ppu_guest_caller(quem, sizeof quem);
                     fprintf(stderr, "[cellSpurs] EventFlagWait BLOCKED tid=%lu %us on pattern 0x%04X "
-                                    "(mode=%s, bits=0x%04X) flagEA=0x%08X -- waiting for an SPU "
+                                    "(mode=%s, bits=0x%04X) flagEA=0x%08X por=%s -- waiting for an SPU "
                                     "workload to cellSpursEventFlagSet it\n",
                             (unsigned long)GetCurrentThreadId(), waits / 500, pattern,
                             mode == CELL_SPURS_EVENT_FLAG_AND ? "AND" : "OR",
-                            current, ea);
+                            current, ea, quem);
                     fflush(stderr);
                 }
             }

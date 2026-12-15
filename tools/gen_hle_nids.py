@@ -27,8 +27,11 @@ from nid_database import compute_nid
 # COMPUTED from the name (the firmware-correct algorithm in nid_database.py),
 # not read from a /* NID */ comment -- computation matches the real imports far
 # better and needs no manual annotation.
+# Patch do port (BLUS31004): os prefixes da cellL10n (UTF*/SJIS*/EUCJP*/...)
+# escapavam do filtro cell|sys|sce e a biblioteca inteira ficava sem
+# registro -- o boot do jogo chamou SJISstoUCS2s e recebeu CELL_OK falso.
 DEF_RE = re.compile(
-    r"^(?!static)[A-Za-z_][\w \t\*]*?\b(_?(?:cell|sys|sce|_sys)\w+)\s*\([^;]*?\)\s*\{",
+    r"^(?!static)[A-Za-z_][\w \t\*]*?\b(_?(?:cell|sys|sce|_sys)\w+|(?:UTF|SJIS|EUCJP|SBCS|JIS|Latin|l10n_)\w+)\s*\([^;]*?\)\s*\{",
     re.M)
 
 

@@ -1584,6 +1584,30 @@ static int vm_null_store_report(uint32_t a, uint32_t v, int width, void* ra)
       { static uint32_t last_fn = 0; uint32_t fn = ppu_prof_resolve_host(ra);
         if (i < NW_MAX && fn != last_fn && g_active_ctx) {
             last_fn = fn; ppu_dump_guest_stack(g_active_ctx, "nw"); } }
+      /* PS3_PROBE_EA=0xA,0xB,...: guest u32s to dump alongside the first and
+       * last null store. Static tracing often ends at "this global is NULL" --
+       * whether it was ever written is the actual question, and this answers
+       * it with the memory state of the exact moment (e.g. a memory-pool base
+       * that a title's allocator consumes: pool created -> non-zero here). */
+      { static uint32_t probes[32]; static int nprobes = -1;
+        if (nprobes < 0) {
+            nprobes = 0;
+            const char* e = getenv("PS3_PROBE_EA");
+            if (e && *e) {
+                const char* p = e;
+                while (*p && nprobes < 32) {
+                    probes[nprobes++] = (uint32_t)strtoul(p, (char**)&p, 16);
+                    if (*p == ',') p++;
+                }
+            }
+        }
+        if (nprobes && (i == 0 || i == NW_MAX - 1) && vm_base) {
+            fprintf(stderr, "[null-write] probe[%ld]:", i);
+            for (int k = 0; k < nprobes; k++)
+                fprintf(stderr, " [%08X]=%08X", probes[k],
+                        __builtin_bswap32(*(volatile uint32_t*)(vm_base + probes[k])));
+            fprintf(stderr, "\n");
+        } }
       if (i <= NW_MAX) fflush(stderr); }
     return 1;
 }

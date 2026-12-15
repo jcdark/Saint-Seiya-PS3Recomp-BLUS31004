@@ -87,6 +87,10 @@ s32 cellAudioPortStart(u32 portNum);
 /* NID: 0x5B1E2C73 */
 s32 cellAudioPortStop(u32 portNum);
 
+/* NID: 0xDAB029AA -- o produtor do ring; o volume é f1 no PPU ABI, então o
+ * dispatch vai pelo ctx handler (cellAudio_register_ctx, ppu_sysprx.cpp). */
+s32 cellAudioAddData(u32 portNum, const float* src, u32 samples, float volume);
+
 /* NID: 0x04AF134E */
 s32 cellAudioCreateNotifyEventQueue(u32* id, u64* key);
 
