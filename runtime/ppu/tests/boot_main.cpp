@@ -170,6 +170,7 @@ extern "C" uint32_t    g_last_hle_nid;    /* ppu_hle.cpp breadcrumb */
 extern "C" const char* g_last_hle_name;
 
 extern "C" PPU_THREAD_LOCAL ppu_context* g_active_ctx;
+extern "C" void ppu_dump_guest_stack(ppu_context*, const char*);
 static LONG WINAPI ydkj_crash_filter(EXCEPTION_POINTERS* ep)
 {
     EXCEPTION_RECORD* er = ep->ExceptionRecord;
@@ -183,6 +184,10 @@ static LONG WINAPI ydkj_crash_filter(EXCEPTION_POINTERS* ep)
                 (unsigned long long)er->ExceptionInformation[1]);
     if (g_active_ctx) fprintf(stderr, "[CRASH] guest ctr=0x%08X lr=0x%08X r3=0x%08X\n",
           (uint32_t)g_active_ctx->ctr, (uint32_t)g_active_ctx->lr, (uint32_t)g_active_ctx->gpr[3]);
+    /* PROBE dia 25: a cadeia guest inteira no crash -- o AV host de leitura em
+     * endereco baixo (boot 160, 0xA, RIP em DLL) nao nomeia o caminho guest;
+     * o GSTACK diz qual funcao lifted estava no topo de cada frame. */
+    if (g_active_ctx) ppu_dump_guest_stack(g_active_ctx, "crash");
     HMODULE mod = NULL;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,

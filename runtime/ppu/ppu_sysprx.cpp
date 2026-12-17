@@ -500,6 +500,77 @@ extern "C" void ps3_cri_srv_probe(unsigned kind, unsigned val)
     fprintf(stderr, "[CRISRV] %s: 0x%08X%c", nm[kind], val, 10);
 }
 
+/* PROBE dia 24 (temporario, chamado do lift ppu_recomp_001.cpp -- remover ao
+ * regenerar): estado das listas nos dois pontos do null-spin do titulo.
+ * kind=1: dono=r3, nos da lista +0x1C {+0 filho, +4 next}, fim=*(dono+0x18);
+ *         filho/vptr nulo -> dump de 16 words do dono + GSTACK.
+ * kind=2: walker obj=r3; despeja vptr/+0x18/+0x1C/+0x40/+0x44/+0xD8; cabeca 0
+ *         -> dump + GSTACK. PS3_BANKPROBE=1 liga; cap 8 por kind. */
+extern "C" PPU_THREAD_LOCAL ppu_context* g_active_ctx;
+extern "C" void ppu_dump_guest_stack(ppu_context*, const char*);
+extern "C" void ps3_bank_probe_dia24(unsigned kind, unsigned long long obj_,
+                                     unsigned long long a4, unsigned long long a5)
+{
+    static int _on = -1;
+    if (_on < 0) { const char* e = getenv("PS3_BANKPROBE"); _on = (e && *e != '0') ? 1 : 0; }
+    if (!_on || !vm_base) return;
+    const uint32_t obj = (uint32_t)obj_;
+    if (kind == 2 && !obj) return;
+    static int _n1 = 0, _n2 = 0, _hit = 0;
+    int* n = (kind == 1) ? &_n1 : &_n2;
+    if (*n >= 8) return;
+    (*n)++;
+    if (kind == 1) {
+        const uint32_t fim  = vm_read32(obj + 0x18);
+        const uint32_t head = vm_read32(obj + 0x1C);
+        char ln[560]; int p = snprintf(ln, sizeof ln,
+            "[BANK] disp #%d dono=%08X r4=%08X r5=%08X fim(+18)=%08X head(+1C)=%08X nos:",
+            *n, obj, (uint32_t)a4, (uint32_t)a5, fim, head);
+        uint32_t cur = head;
+        for (int i = 0; i < 6 && cur && cur != fim && p < 400; i++) {
+            const uint32_t filho = vm_read32(cur + 0);
+            const uint32_t vptr  = filho ? vm_read32(filho + 0) : 0;
+            p += snprintf(ln + p, sizeof ln - p, " [%08X>%08X vp=%08X]", cur, filho, vptr);
+            if (!filho || !vptr) {
+                if (!_hit++) {
+                    fprintf(stderr, "%s\n", ln);
+                    fprintf(stderr, "[BANK] FILHO NULO no no %08X (filho=%08X vptr=%08X):%c",
+                            cur, filho, vptr, 10);
+                    char hd[300]; int h = snprintf(hd, sizeof hd, "[BANK] dono dump:");
+                    for (int k = 0; k < 16 && h < 280; k++)
+                        h += snprintf(hd + h, sizeof hd - h, " %08X", vm_read32(obj + (uint32_t)(k * 4)));
+                    fprintf(stderr, "%s\n", hd);
+                    if (g_active_ctx) ppu_dump_guest_stack(g_active_ctx, "bank");
+                    fflush(stderr);
+                }
+                return;
+            }
+            cur = vm_read32(cur + 4);
+        }
+        fprintf(stderr, "%s\n", ln);
+        fflush(stderr);
+        return;
+    }
+    const uint32_t vptr = vm_read32(obj + 0x00);
+    const uint32_t f18  = vm_read32(obj + 0x18);
+    const uint32_t h1C  = vm_read32(obj + 0x1C);
+    const uint32_t f40  = vm_read32(obj + 0x40);
+    const uint32_t h44  = vm_read32(obj + 0x44);
+    const uint32_t fD8  = vm_read32(obj + 0xD8);
+    fprintf(stderr,
+        "[BANK2] walk #%d obj=%08X vptr=%08X +18=%08X +1C=%08X +40=%08X +44=%08X +D8=%08X%c",
+        *n, obj, vptr, f18, h1C, f40, h44, fD8, 10);
+    if ((!h44 || !f40) && !_hit++) {
+        char hd[300]; int h = snprintf(hd, sizeof hd,
+            "[BANK2] estado quebrado (+40 fim=%08X +44 cabeca=%08X) dump obj:", f40, h44);
+        for (int k = 0; k < 16 && h < 280; k++)
+            h += snprintf(hd + h, sizeof hd - h, " %08X", vm_read32(obj + (uint32_t)(k * 4)));
+        fprintf(stderr, "%s\n", hd);
+        if (g_active_ctx) ppu_dump_guest_stack(g_active_ctx, "bank2");
+        fflush(stderr);
+    }
+}
+
 static void sys_lwcond_create(ppu_context* ctx)
 {
     static uint32_t s_lwcond_id = 0x4C000000u;

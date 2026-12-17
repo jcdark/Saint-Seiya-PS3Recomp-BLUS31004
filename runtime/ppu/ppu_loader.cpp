@@ -1558,7 +1558,14 @@ static int vm_null_store_report(uint32_t a, uint32_t v, int width, void* ra)
 {
     static int en = -1;
     if (en < 0) { const char* e = getenv("PS3_NULL_WRITE");
-                  en = (e && *e == (char)48) ? 0 : 1; }   /* PS3_NULL_WRITE=0 */
+                  /* PS3_NULL_WRITE=2: drop silencioso -- a store cai fora e
+                   * NADA é impresso. Para um título que dereferencia NULL todo
+                   * frame o custo não é o drop, é o printf: milhões de linhas
+                   * engargalam a thread principal e o input para de ser
+                   * processado. Modo 2 mantém o drop sem pagar o log. */
+                  en = (e && *e == '2') ? 2
+                     : (e && *e == (char)48) ? 0 : 1; }
+    if (en == 2) return 1;                                /* drop, sem palavra */
     if (!en) return 0;                                    /* let it land */
     { static int sweep = -1;
       if (sweep < 0) { const char* e = getenv("PS3_NULL_SWEEP"); sweep = e ? 1 : 0; }
@@ -1838,6 +1845,34 @@ static inline void ppu_null_read_report(uint32_t a, int width, void* ra)
       if (s_stk && !seen && s_nd < 4 && g_active_ctx) {
           s_done[s_nd++] = fn;
           ppu_dump_guest_stack(g_active_ctx, "null-read");
+      } }
+    /* DIA 23: o null-spin do titulo (busca 002162D8 via 00303FD8 <- 003041F8)
+     * gira em listas do objeto heap r31=0x13000250 com entradas zeradas. No
+     * primeiro null-read, despeja os campos do objeto (listas + contadores)
+     * pra dizer SE as listas sao NULL com contagens > 0 (estado inconsistente
+     * = init que nao rodou) ou entradas validas apontando pro void. */
+    { static int s_obj = -1;
+      if (s_obj < 0) { const char* e = getenv("PS3_NULL_READ_OBJ"); s_obj = (e && *e && *e != '0') ? 1 : 0; }
+      if (s_obj && s_n == 1 && g_active_ctx) {
+          const uint32_t o = (uint32_t)g_active_ctx->gpr[31];
+          if (o && !vm_oob(o, 0x40)) {
+              fprintf(stderr,
+                  "[FSMOBJ] this=0x%08X: +08=%08X +18=%08X +1C=%08X +24=%08X "
+                  "+28=%08X +2C=%08X +30=%08X +3C=%08X%c",
+                  o, *(uint32_t*)(vm_base + o + 0x8), *(uint32_t*)(vm_base + o + 0x18),
+                  *(uint32_t*)(vm_base + o + 0x1C), *(uint32_t*)(vm_base + o + 0x24),
+                  *(uint32_t*)(vm_base + o + 0x28), *(uint32_t*)(vm_base + o + 0x2C),
+                  *(uint32_t*)(vm_base + o + 0x30), *(uint32_t*)(vm_base + o + 0x3C), 10);
+              char hd[300]; int hp = snprintf(hd, sizeof hd, "[FSMOBJ] dump:");
+              for (int i = 0; i < 16 && hp < 280; i++) {
+                  uint32_t t; memcpy(&t, vm_base + o + (uint32_t)(i * 4), 4);
+                  hp += snprintf(hd + hp, sizeof(hd) - hp, " %08X", __builtin_bswap32(t));
+              }
+              fprintf(stderr, "%s\n", hd);
+          }
+          /* e o global do singleton da FSM, ja que estamos aqui */
+          fprintf(stderr, "[FSMG] fsm_global@0x015DD26C=0x%08X (no null-read)%c",
+                  *(uint32_t*)(vm_base + 0x015DD26C), 10);
       } }
     fflush(stderr);
 }
@@ -2174,7 +2209,24 @@ static __attribute__((noinline)) void barrier_watch_hit_slow(uint32_t a, uint32_
           if (_cap < 0) { const char* e = getenv("PPU_WWATCH_MAX");
                           _cap = e ? atol(e) : 64; }
           long _i = ++_n;
-          if (_cap == 0 || _i <= _cap) {
+              /* PROBE dia 35c (doc: ferramentas/patch_dia35.md): o writer do
+               * vptr errado dos objetos da cena grava o TOC do modulo
+               * 0033xxxx (0x12ABB50 — a faixa "_44/DEMO" do .toc) em obj+0;
+               * no dispatch seguinte *(vptr+0x18) le "_45\0"=0x5F343500,
+               * OOB -> vm_read32=0 -> null-call storm. Dispara o dump da
+               * cadeia guest quando o valor escrito cai na faixa do TOC,
+               * as 4 primeiras vezes (dia 36) — ANTES do cap de impressao (no boot 185 o cap
+               * 20000 da janela da familia consumiu-se antes do write do
+               * re-classer e o probe nunca disparou). */
+              static unsigned _n_toc = 0;
+              if (_n_toc < 4 && g_active_ctx && v >= 0x12ABB00u && v <= 0x12ABC00u) {
+                  ++_n_toc;
+                  fprintf(stderr, "[ww-toc] write com valor na faixa do TOC "
+                                  "0x%08X <- 0x%X — cadeia:\n", a, v);
+                  ppu_dump_guest_stack(g_active_ctx, "ww-toc");
+                  fflush(stderr);
+              }
+              if (_cap == 0 || _i <= _cap) {
               /* guest lr and tid as well as the host-sampled function. The
                * sampler resolves a HOST return address, and identical code
                * folding makes that ambiguous -- GH3's runaway memset reported
@@ -2782,6 +2834,26 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx, uint32_t target)
 
 extern "C" void ps3_indirect_call(ppu_context* ctx)
 {
+    /* FIX dia 43: trafego virtual da classe da cena demo (run D da vtable
+     * 0x1032D58: metodos 0x002FC2CC..0x002FD35C; slot +0x2C =
+     * func_002FD04C, o wrapper do sweep). Cada dispatch da faixa loga o
+     * code, o lr do chamador e regs; cadeia guest nas 3 primeiras.
+     * Gated por FSM43=1 (custo zero quando desligado). */
+    { static int f43 = -1;
+      if (f43 < 0) f43 = getenv("FSM43") ? 1 : 0;
+      if (f43) {
+          uint32_t _t43 = (uint32_t)ctx->ctr;
+          if (_t43 >= 0x002FC2CCu && _t43 <= 0x002FD35Cu) {
+              static unsigned _n43 = 0; ++_n43;
+              if (_n43 <= 400 || (_n43 % 100000u) == 0)
+                  fprintf(stderr, "[FSM43] call code=%08X lr=%08X tid=%u "
+                                  "r3=%08X r4=%08X n=%u\n",
+                          _t43, (uint32_t)ctx->lr, (unsigned)ctx->thread_id,
+                          (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], _n43);
+              if (g_active_ctx && _n43 <= 3)
+                  ppu_dump_guest_stack(g_active_ctx, "FSM43c");
+          }
+      } }
     static int on = -1;
     if (on < 0) on = getenv("PPU_CSCHECK") ? 1 : 0;
     { static int hg = -1; if (hg < 0) hg = getenv("PS3_ICALL_GATE") ? 1 : 0;
@@ -2955,18 +3027,24 @@ static void ps3_indirect_call_impl(ppu_context* ctx)
         { static int s_nc = -1;
           if (s_nc < 0) { const char* e = getenv("PS3_NULL_CALL");
                           s_nc = (e && *e == '0') ? 0 : 1; }
-          /* Cap PER THREAD. A global cap lets one noisy thread exhaust it and
-           * silently hide every other thread's null calls -- the same trap the
-           * BRANCH-TO-0 log already fixed per image. Guitar Hero III's FMOD
-           * stream thread burned all 8 slots and hid the MAIN thread's, which
-           * is the one that matters. */
-          if (s_nc) { enum { NC_T = 64, NC_PER = 4 };
-              static long s_nt[NC_T];
-              unsigned ti = (unsigned)ctx->thread_id < NC_T
-                            ? (unsigned)ctx->thread_id : 0;
-              long s_n = s_nt[ti];
-              s_nt[ti] = s_n + 1;
-              if (s_n < NC_PER)
+          /* PROBE dia 34 (doc: ferramentas/patch_dia34.md): o cap per-thread
+           * (s_nt[64]) FALHOU no boot 181 — 70,3M linhas tid=1 atravessaram o
+           * cap (s_nt[1] deveria saturar em 4; leituras sempre < 4 indicam os
+           * estaticos do runtime sendo CLOBBERADOS por writes selvagens do
+           * jogo — o mesmo genero do "malformed memcpy" func_0036FA74 que
+           * clobbera OPDs). Substituido por contador GLOBAL ATOMICO
+           * (InterlockedIncrement nao perde update; se o numero PULAR ou
+           * zerar no log, clobber confirmado). Janela: 16 primeiros + 1 a
+           * cada 65536. r3 != 0 (virtual call em objeto): dumpa as 16 words
+           * do objeto (vtbl em +0 — o roteiro dia 34 pede a "vtbl lida"). */
+          if (s_nc) {
+              /* unsigned: LONG (32-bit com sinal no Windows) estourou em
+               * 2,147G no boot 186 e ficou NEGATIVO — s_n <= 16 virou
+               * verdadeiro para todo call e o flood voltou (log 333MB).
+               * O storm passa de 2G de retries por boot. */
+              static volatile unsigned long s_g = 0;
+              unsigned long s_n = InterlockedIncrement(&s_g);
+              if (s_n <= 16 || (s_n % 65536) == 0) {
                   /* r12 is NOT reliable here: a vtable bctrl loads ctr from
                    * the OPD directly and never writes r12, so it prints stale
                    * garbage. Dump the scratch registers the call sequence
@@ -2974,19 +3052,27 @@ static void ps3_indirect_call_impl(ppu_context* ctx)
                    * hold object/vtable/OPD, which is enough to see WHICH link
                    * of the chain read as zero. */
                   fprintf(stderr, "[null-call] guest called a NULL function pointer"
-                                  " (near lr=0x%08X, tid=%u)"
+                                  " (near lr=0x%08X, tid=%u) nc=%lu"
                                   " r3=%08X r9=%08X r10=%08X r11=%08X r12=%08X\n",
-                          (uint32_t)ctx->lr, (unsigned)ctx->thread_id,
+                          (uint32_t)ctx->lr, (unsigned)ctx->thread_id, s_n,
                           (uint32_t)ctx->gpr[3],  (uint32_t)ctx->gpr[9],
                           (uint32_t)ctx->gpr[10], (uint32_t)ctx->gpr[11],
                           (uint32_t)ctx->gpr[12]);
-              /* ...and who made it, once per thread: lr only names the last
-               * direct call, which is usually the lwmutex around the real one. */
-              if (s_n == 0) ppu_dump_guest_stack(ctx, "nc");
-              else if (s_n == NC_PER)
-                  fprintf(stderr, "[null-call] tid=%u: further null calls not shown\n",
-                          (unsigned)ctx->thread_id);
-              if (s_n <= NC_PER) fflush(stderr); } }
+                  if (s_n <= 16) {
+                      uint32_t _o = (uint32_t)ctx->gpr[3];
+                      if (_o && vm_base) {
+                          fprintf(stderr, "[null-call] obj %08X words:", _o);
+                          for (int _i = 0; _i < 16; _i++)
+                              fprintf(stderr, " %c%08X", _i ? '+' : ' ',
+                                      __builtin_bswap32(*(volatile uint32_t*)(vm_base + _o + 4 * _i)));
+                          fprintf(stderr, "\n");
+                      }
+                      ppu_dump_guest_stack(ctx, "nc");
+                  }
+                  if (s_n == 16)
+                      fprintf(stderr, "[null-call] janela fechada (global); proximos a cada 65536\n");
+                  fflush(stderr);
+              } } }
         /* PPU_OPD_RECOVER=1: ctr==0 while r12 still points at a VALID OPD means
          * the lifted thunk failed to load the code word -- not that the function
          * pointer is genuinely null. We already read opd[0] for the diagnostic

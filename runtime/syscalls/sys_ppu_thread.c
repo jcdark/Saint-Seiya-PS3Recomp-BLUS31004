@@ -240,6 +240,13 @@ static void* ppu_host_thread_proc(void* param)
                 (unsigned long long)info->ctx.thread_id);
     }
 
+    /* Dia 21: devolve os mutexes que a thread levou no bolso ANTES do slot
+     * virar FREE/FINISHED. Sem isso o CRITICAL_SECTION fica fechado pra
+     * sempre e o proximo lock de outro thread espera eternamente (boot 149:
+     * main congelada em sys_mutex_lock pos-START, tela preta draws:1).
+     * Cobre o retorno normal E o unwind do sys_ppu_thread_exit (setjmp). */
+    { extern void sys_mutex_release_all_owned(uint64_t);
+      sys_mutex_release_all_owned((uint64_t)info->ctx.thread_id); }
     ps3_tprof_thread_exit();
     /* Mark as finished */
     table_lock();
@@ -717,6 +724,26 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
 
     /* Wait for completion */
 #ifdef _WIN32
+    { /* PS3_JOIN_TIMEOUT=<ms> (dia 19): um worker preso (ex: demux do filme
+       * morto no EOF-erro) não pode prender a main pra sempre -- o boot 145
+       * provou: a main avançou pós-unstick do flip e prendeu em
+       * ppu_thread_join(tid=17) sem fim (hle# congelado em 144000). Em
+       * timeout: exit status 0 fake, CELL_OK, e o slot/handles ficam
+       * intactos -- a thread viva continua dona deles. */
+      static int jt_ms = -1;
+      if (jt_ms < 0) { const char* e = getenv("PS3_JOIN_TIMEOUT"); jt_ms = e ? atoi(e) : 0; }
+      if (jt_ms > 0 && WaitForSingleObject(t->finish_event, (DWORD)jt_ms) == WAIT_TIMEOUT) {
+          static int jt_warned = 0;
+          if (jt_warned++ < 6)
+              fprintf(stderr, "[JOIN-TMO] tid=%llu não terminou em %d ms -- join fake CELL_OK (slot intacto, thread viva)%c",
+                      (unsigned long long)tid, jt_ms, 10);
+          if (status_addr != 0) {
+              int64_t* out = (int64_t*)vm_to_host(status_addr);
+              *out = 0;   /* exit status fake = 0 */
+          }
+          return (int64_t)(int32_t)CELL_OK;
+      }
+    }
     WaitForSingleObject(t->finish_event, INFINITE);
     /* sys_ppu_thread_exit signals finish_event from INSIDE the thread, which
      * then still unwinds through ppu_host_thread_proc's epilogue, touching the

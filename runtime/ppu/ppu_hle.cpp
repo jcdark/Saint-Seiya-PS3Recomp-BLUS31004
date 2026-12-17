@@ -318,8 +318,62 @@ static void hle_top_note(uint32_t nid, const char* name, const ppu_context* ctx,
     for (int j = 0; j < ht_used; j++) ht_n[j] = 0;
 }
 extern "C" uint32_t ppu_prof_resolve_host(void* ra);
+
+/* PS3_SETMEM="<ea>,<val>[,<ea>,<val>...]" (hex, 0x opcional) -- o golpe do dia
+ * 19 contra a FSM de abertura (func_00216358): escrever o estado-alvo direto em
+ * *(this+0x24) em vez de esperar uma janela de fim de filme que nunca veio.
+ * Chamado no topo de ps3_hle_call (toda chamada HLE -- flip por frame incluso,
+ * milhares/s) e na entrada da própria FSM no lift (tag "fsm"), onde é aplicado
+ * SEM throttling para pinar o dispatch. Fora da FSM, ritmo fracionário (1/256
+ * depois das 256 primeiras) pra não virar custo por chamada. */
+extern "C" void ps3_knob_setmem_apply(const char* tag)
+{
+    static uint32_t s_ea[16], s_val[16];
+    static int s_n = -1;
+    if (s_n < 0) {
+        s_n = 0;
+        const char* e = getenv("PS3_SETMEM");
+        if (e && *e) {
+            const char* p = e;
+            while (s_n < 16) {
+                char* end;
+                unsigned long long a = strtoull(p, &end, 16);
+                if (end == p) break;
+                s_ea[s_n] = (uint32_t)a;
+                if (*end != ',') break;
+                p = end + 1;
+                unsigned long long v = strtoull(p, &end, 16);
+                s_val[s_n] = (uint32_t)v;
+                s_n++;
+                if (*end != ',') break;
+                p = end + 1;
+            }
+            if (s_n) {
+                fprintf(stderr, "[SETMEM] %d par(es):", s_n);
+                for (int i = 0; i < s_n; i++)
+                    fprintf(stderr, " [0x%08X]=0x%08X", s_ea[i], s_val[i]);
+                fprintf(stderr, "\n");
+            }
+        }
+    }
+    if (!s_n) return;
+    extern void vm_write32(uint64_t, uint32_t);
+    /* na FSM (tag "fsm"): sempre aplica -- é o pin do dispatch. Nas demais
+     * chamadas HLE: batida cardíaca fracionária. */
+    const int fsm = tag && tag[0] == 'f' && tag[1] == 's' && tag[2] == 'm';
+    static unsigned tick;
+    if (!fsm) {
+        if (tick >= 256 && (tick & 0xFF)) { tick++; return; }
+        tick++;
+    }
+    for (int i = 0; i < s_n; i++) vm_write32(s_ea[i], s_val[i]);
+    { static int said; if (!fsm && said < 4) { said++;
+        fprintf(stderr, "[SETMEM/%s] aplicado #%u\n", tag, tick); } }
+}
+
 extern "C" void ps3_hle_call(uint32_t nid, ppu_context* ctx)
 {
+    ps3_knob_setmem_apply("hle");
     if (const hle_fast_fn f = hle_fast(nid)) {
         /* The lifted import stub does not save r2, but its caller still runs
          * ld r2,0x28(r1) after the call. The full path's _TocGuard writes the

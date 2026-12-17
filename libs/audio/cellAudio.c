@@ -411,8 +411,15 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
 }
 
 /* Frames the device can take right now; -1 with no device open. */
+/* s_audio_fake_clock: o device existe mas NÃO consome (padding cheio pra
+ * sempre) -- o read_index do port é o clock de cena do BLUS31004, e com o
+ * consumo paralisado o CRI Atom congela e a cena do título não avança. Nesse
+ * modo o mixer pacea pelo performance counter (mesmo caminho de "device
+ * gone") e o submit corta tudo; o clock do jogo vive sem som no host. */
+static int s_audio_fake_clock = 0;
 static int audio_backend_room(void)
 {
+    if (s_audio_fake_clock) return -1;
     if (!s_wasapi_client) return -1;
     UINT32 padding = 0;
     const HRESULT hr = s_wasapi_client->lpVtbl->GetCurrentPadding(s_wasapi_client, &padding);
@@ -715,8 +722,24 @@ static float audio_mix_peak(void)
 static void audio_dump_mix(void)
 {
     static FILE* wf = (FILE*)-1;
-    if (wf == (FILE*)-1) { const char* e = getenv("AUDIO_WAV"); wf = e ? fopen(e, "wb") : NULL; }
-    if (wf) fwrite(s_mix_buffer, sizeof(float), CELL_AUDIO_BLOCK_SAMPLES * 2, wf);
+    static unsigned long wav_n = 0;
+    static unsigned long wav_max = 0;
+    if (wf == (FILE*)-1) {
+        const char* e = getenv("AUDIO_WAV"); wf = e ? fopen(e, "wb") : NULL;
+        /* FIX dia 43: AUDIO_WAV_SEC limita o despejo (default 10 s = ~1875
+         * blocos de 256 frames a 48 kHz) — sem cap, o boot inteiro viraria
+         * ~460 MB de f32le. */
+        { const char* s = getenv("AUDIO_WAV_SEC");
+          wav_max = s ? (unsigned long)(atof(s) * 187.5) : 1875ul; }
+    }
+    if (wf) {
+        fwrite(s_mix_buffer, sizeof(float), CELL_AUDIO_BLOCK_SAMPLES * 2, wf);
+        if (++wav_n >= wav_max) {
+            fclose(wf); wf = NULL;
+            fprintf(stderr, "[cellAudio] AUDIO_WAV fechado apos %lu blocos "
+                            "(~%lu ms)%c", wav_n, wav_n * 16ul / 3ul, 10);
+        }
+    }
 }
 
 #ifdef _WIN32
@@ -726,6 +749,15 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
     (void)arg;
     ps3_thread_name("audio mix");
     printf("[cellAudio] Mixing thread started\n");
+
+    /* Sleep(1) com o timer padrão do Windows dorme ~15.6 ms: o mixer caía a
+     * ~35-64 blocos/s e o clock de áudio do jogo (read_index do port) vivia a
+     * 1/6 da taxa real -- o CRI Atom atrasa e animações de cena sincronizadas
+     * com áudio arrastam. timeBeginPeriod(1) dá ao Sleep(1) ~1-2 ms. */
+    { HMODULE winmm = LoadLibraryW(L"winmm.dll");
+      typedef DWORD (WINAPI *tbp_fn)(UINT);
+      tbp_fn tbp = winmm ? (tbp_fn)(void*)GetProcAddress(winmm, "timeBeginPeriod") : NULL;
+      if (tbp) tbp(1); }
 
     /* The device deadline is every few ms and the guest threads keep every
      * core busy: run this one ahead of them (MMCSS "Pro Audio" when the
@@ -749,7 +781,20 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
     unsigned long long blocks = 0;
     while (s_mix_thread_running) {
         const int room = audio_backend_room();
-        if (room >= 0 && room < CELL_AUDIO_BLOCK_SAMPLES) { audio_backend_wait(); continue; }
+        if (room >= 0 && room < CELL_AUDIO_BLOCK_SAMPLES) {
+            /* Espera o device COM BUDGET: se ele não abre espaço em ~100 ms o
+             * clock do jogo morre junto -- o read_index do port é o clock de
+             * cena do BLUS31004 (o título congelou com o device consumindo a
+             * ~2 blocos/s e o CRI Atom parou de avançar). O submit corta o
+             * excedente (g_audio_dropped), então mixar sem room é seguro: o
+             * clock vive, o device pega o que couber. */
+            static int stalled = 0;
+            if (stalled++ < 100) { audio_backend_wait(); continue; }
+            static int said;
+            if (!said) { said = 1;
+                fprintf(stderr, "[cellAudio] device não consome há >100ms -- clock fake (pacing pelo counter, áudio em drop)\n"); }
+            s_audio_fake_clock = 1;
+        }
 #if AUDIO_BACKEND_WASAPI
         /* Device queue under half a block: it is about to play silence (an
          * audible click/stutter). AUDIO_RATE reports how often. */

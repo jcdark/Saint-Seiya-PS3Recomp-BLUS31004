@@ -279,8 +279,35 @@ int64_t sys_mutex_lock(ppu_context* ctx)
     __atomic_add_fetch(&m->waiters, 1, __ATOMIC_SEQ_CST);   /* see sys_mutex_destroy */
 #ifdef _WIN32
     if (timeout_us == 0) {
-        /* Infinite wait */
-        EnterCriticalSection(&m->cs);
+        /* Espera infinita. DIA 21: o EnterCriticalSection nu escondia o
+         * congelamento pos-START (boot 149) -- a main morreu AQUI dentro
+         * (func_00295168 -> func_002B3208 -> lock eterno, hle#994000,
+         * tela preta draws:1) sem NENHUM log e sem dono visivel: no
+         * Windows a maquinaria MUTEX_WATCH toda e POSIX-only. O loop
+         * TryEnter mantem a semantica de espera infinita (nunca desiste)
+         * e nomeia quem espera de quem a partir de 1s, repetindo a cada 5s. */
+        unsigned tries = 0;
+        for (;;) {
+            if (TryEnterCriticalSection(&m->cs)) break;
+            Sleep(1);
+            if (++tries == 1000 || tries % 5000 == 0) {
+                static int said;
+                if (said < 40) { said++;
+                    fprintf(stderr,
+                        "[MUTEX-BLOCK] tid=%llu espera %us no mutex %u '%.8s' "
+                        "owner_tid=%llu count=%d waiters=%d lr=0x%08X%s%c",
+                        (unsigned long long)caller_tid, tries / 1000, mutex_id,
+                        m->name, (unsigned long long)m->owner_tid,
+                        m->lock_count,
+                        __atomic_load_n(&m->waiters, __ATOMIC_SEQ_CST),
+                        (uint32_t)ctx->lr,
+                        m->owner_tid == 0
+                            ? " [ANOMALIA: owner=0 com CS fechado -- suspeita de CS corrompido]"
+                            : "",
+                        10);
+                }
+            }
+        }
     } else {
         /* Timed lock via TryEnterCriticalSection to a QPC deadline. The old
          * GetTickCount/Sleep(1) loop measured elapsed time in ~15.6 ms ticks
@@ -458,6 +485,32 @@ int64_t sys_mutex_unlock(ppu_context* ctx)
 #endif
 
     return CELL_OK;
+}
+
+/* ---------------------------------------------------------------------------
+ * Dia 21 -- devolve os mutexes que uma thread ainda segura quando ela sai.
+ * A pipeline de stream/filme do jogo encerra workers que podem levar lock
+ * no bolso; o CRITICAL_SECTION ficava fechado para sempre e o proximo
+ * sys_mutex_lock de outro thread entrava em espera eterna. A liberacao
+ * roda NA thread que sai (a propria dona), portanto o Leave e legal.
+ * -----------------------------------------------------------------------*/
+void sys_mutex_release_all_owned(uint64_t tid)
+{
+    for (int i = 0; i < SYS_MUTEX_MAX; i++) {
+        sys_mutex_info* m = &g_sys_mutexes[i];
+        if (!m->active || m->owner_tid != tid) continue;
+        const int n = m->lock_count;
+        m->lock_count = 0;
+        m->owner_tid = 0;
+#ifdef _WIN32
+        for (int k = 0; k < n; k++) LeaveCriticalSection(&m->cs);
+#else
+        for (int k = 0; k < n; k++) pthread_mutex_unlock(&m->mtx);
+#endif
+        fprintf(stderr,
+            "[MUTEX-CLEAN] tid=%llu saiu segurando o mutex %u '%.8s' (count %d) -- liberado%c",
+            (unsigned long long)tid, (unsigned)(i + 1), m->name, n, 10);
+    }
 }
 
 /* ---------------------------------------------------------------------------

@@ -99,6 +99,12 @@ extern "C" void ps3_load_prx_modules(void)
 #ifdef _WIN32
 #include <windows.h>
 
+/* PROBE dia 25 (declaracoes em escopo de arquivo: extern "C" nao pode ficar
+ * dentro de funcao). g_active_ctx e thread-local no runtime ppu; no VEH o
+ * acesso acontece no proprio thread que crashou. */
+extern "C" void* g_active_ctx;
+extern "C" void ppu_dump_guest_stack(void*, const char*);
+
 static LONG WINAPI relatar_crash_vep(PEXCEPTION_POINTERS ep)
 {
     PEXCEPTION_RECORD rec = ep->ExceptionRecord;
@@ -123,6 +129,14 @@ static LONG WINAPI relatar_crash_vep(PEXCEPTION_POINTERS ep)
                 (void*)base,
                 (void*)ea, (unsigned long long)(ea - base), (unsigned long)mbi_ea.State,
                 (void*)rip, (unsigned long long)(rip - base), (unsigned long)mbi_rip.State);
+        /* PROBE dia 25: nome do modulo do RIP (identificar a DLL do 0x...7E17
+         * nos boots 160/161) + cadeia guest do thread acusado -- g_active_ctx
+         * e thread-local, entao o VEH roda no proprio thread que crashou. */
+        { char modname[MAX_PATH] = {0};
+          if (GetModuleFileNameA((HMODULE)mbi_rip.AllocationBase, modname, MAX_PATH))
+              fprintf(stderr, "[CRASH] rip_module=%s\n", modname); }
+        { void* c = g_active_ctx;
+          if (c) ppu_dump_guest_stack(c, "crash"); }
         fflush(stderr);
     }
     return EXCEPTION_CONTINUE_SEARCH;

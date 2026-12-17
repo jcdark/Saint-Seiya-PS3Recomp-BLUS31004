@@ -79,6 +79,9 @@ static u64 get_timestamp_ns(void)
 static int  s_gcm_initialized = 0;
 static u32  s_flip_mode   = CELL_GCM_DISPLAY_VSYNC;
 static u32  s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
+/* Watchdog de flip (dia 19): instante (us) em que o WAITING atual começou;
+ * 0 = não está em WAITING. Vê o knob PS3_GCM_FLIP_WATCHDOG no GetFlipStatus. */
+static u64  s_flip_wd_since = 0;
 /* Flip requests (each puts the status back to WAITING) and the request a
  * pending flip completion was marked for: a completion delivered late must not
  * mark DONE a flip requested after it (see ppu_gcm_pump). */
@@ -130,6 +133,17 @@ static u32 s_fifo_flips_completed = 0;   /* reached count at the last completion
 /* A flip requested outside the command stream (cellGcmSetFlipCommand, or a
  * 0xFEAD word the drain met), not completed yet. */
 static volatile int s_flip_direct_pending = 0;
+
+/* Dia 29 (D1/D2): rastreio dos markers de flip ENTRE A FILA E O DRAIN. O boot
+ * 174 provou que o drain nunca alcança nenhum marker (~3.970 escritos,
+ * FLIPMARK=0, fc=0 o boot inteiro). Cada escrita registra io/seq/estado;
+ * o walker marca alcançado (1) ou cruzado-com-outra-palavra (2, sobrescrito/
+ * saltado) e o [words] mostra quantos seguem pendentes. */
+#define GCM_MK_TRACK 16
+static volatile u32 s_mk_off[GCM_MK_TRACK];
+static volatile u32 s_mk_seq[GCM_MK_TRACK];
+static volatile int s_mk_st[GCM_MK_TRACK];   /* 0=pendente 1=alcançado 2=cruzado */
+static volatile u32 s_mk_i = 0;
 
 /* May this beat complete a flip? Yes if the drain has executed a flip marker
  * since the last completion, or if a flip that never went through the stream
@@ -815,6 +829,53 @@ void cellGcmResetFlipStatus(void)
     FLIP_UNLOCK();
 }
 
+/* WATCHDOG de flip (PS3_GCM_FLIP_WATCHDOG=<ms>), dia 19/21: o BLUS31004
+ * trava no padrao "while (GetFlipStatus() != DONE) sys_timer_usleep(100);"
+ * (boot 142: [WAIT] timer_usleep lr=0x00292BB4). O completion nunca vem:
+ * sem ele o pump nao grava DONE e o jogo gira no busy-wait pra sempre.
+ * Se o WAITING persistir alem de <ms>, armar o completion pelo caminho do
+ * hardware (take no proximo beat + present); o pump grava DONE e entrega
+ * o flip handler. DIA 21: virou funcao -- chamada do poll do GetFlipStatus
+ * E do ticker de 60Hz (cellGcm_request_tick), porque com a main presa num
+ * lock (boot 149: pos-START, sys_mutex_lock eterno) ninguem polla status
+ * e o flip precisa completar INDEPENDENTE de qualquer thread guest. */
+static int gcm_flip_wd_arm(const char* via)
+{
+    static int wd_ms = -1;
+    if (wd_ms < 0) { const char* e = getenv("PS3_GCM_FLIP_WATCHDOG"); wd_ms = e ? atoi(e) : 0; }
+    if (wd_ms <= 0) return 0;
+    int wd_armed = 0;
+    FLIP_LOCK();
+    if (s_flip_status == CELL_GCM_FLIP_STATUS_WAITING) {
+        const u64 now = ps3_system_time_us();
+        if (!s_flip_wd_since) s_flip_wd_since = now;
+        if (now - s_flip_wd_since >= (u64)wd_ms * 1000u) {
+            /* NAO forcar DONE na mao: o TickFlip so completa flips em
+             * WAITING, e o pump grava DONE so na entrega (tick_seq ==
+             * req_seq). DONE manual deixava o flip sem handler e sem
+             * present -- a main avancava 1 frame a cada 300ms com a
+             * janela congelada (boot 143). Armar o sinal de flip
+             * executado e o present; o completion sai pelo caminho
+             * normal (beat -> pump -> DONE + handler). */
+            s_flip_direct_pending = 1;
+            s_fifo_flips_reached = s_fifo_flips_queued;
+            s_flip_wd_since = 0;
+            wd_armed = 1;
+            { static int said; const int _sn = ++said;
+              if (_sn <= 96 || (_sn % 64) == 0) {
+                fprintf(stderr,
+                    "[FLIP-WD] WAITING ha >%dms -> flip armado req=%u tick=%u q/r=%u/%u via=%s%c",
+                    wd_ms, s_flip_req_seq, s_flip_tick_seq,
+                    s_fifo_flips_queued, s_fifo_flips_reached, via, 10); } }
+        }
+    } else {
+        s_flip_wd_since = 0;
+    }
+    FLIP_UNLOCK();
+    if (wd_armed) s_flip_pending = 1;   /* ticker: present ANTES do proximo drain */
+    return wd_armed;
+}
+
 /* NID: 0xE315A0B2 */
 u32 cellGcmGetFlipStatus(void)
 {
@@ -1039,6 +1100,15 @@ u32 cellGcmGetFlipStatus(void)
           }
       } }
     if (s_flip_pacing != 0) gcm_flip_adaptive_poll();
+    gcm_flip_wd_arm("poll");
+    /* DIA 22/23: o global do singleton da FSM de abertura (0x015DD26C, .bss).
+     * Amostrado no poll (vivo neste jogo; o request_tick nao e o caminho de
+     * tick aqui): diz SE a instancia nasce antes do null-spin. 1/300 polls,
+     * cap 20. */
+    { static unsigned fsmg_n; static int fsmg_c;
+      if ((++fsmg_n % 300) == 0 && fsmg_c < 20) { fsmg_c++;
+        fprintf(stderr, "[FSMG] fsm_global@0x015DD26C=0x%08X%c",
+                vm_read32(0x015DD26Cu), 10); } }
     return s_flip_status;
 }
 
@@ -1127,6 +1197,24 @@ static u32 s_fifo_getoff;   /* tentative: defined below */
 void cellGcm_request_tick(void)
 {
     s_vblank_count++;
+    /* DIA 21: WD pelo TICKER. O WD antigo morava no GetFlipStatus -- so
+     * agia se a main pollasse. Com a main presa num lock (boot 149:
+     * pos-START, sys_mutex_lock eterno em func_002B3208) ninguem pollava
+     * status, o flip deixou de completar, o flip handler parou de rodar,
+     * os eventos que alimentam o AE Stream (q=1) secaram e o sistema
+     * congelou em cadeia (tela preta draws:1). No ticker o WD roda 60x/s
+     * INDEPENDENTE de qualquer thread guest: o take() do proprio beat
+     * consome o arm e o pump entrega DONE+handler em qualquer boundary
+     * HLE (o AE Stream faz milhares por segundo). */
+    gcm_flip_wd_arm("ticker");
+    /* DIA 22: o global 0x015DD26C (.bss) e o slot do singleton da FSM de
+     * abertura (construtor func_00216140, vtable 0x00D7CAE8); o null-spin
+     * de func_002162D8 comeca com a instancia em NULL. Amostra 1x/5s
+     * (cap 20) pra dizer SE ele algum dia nasce neste boot. */
+    { static unsigned fsmg_tick; static int fsmg_n;
+      if ((++fsmg_tick % 300) == 0 && fsmg_n < 20) { fsmg_n++;
+        fprintf(stderr, "[FSMG] fsm_global@0x015DD26C=0x%08X%c",
+                vm_read32(0x015DD26Cu), 10); } }
     if (gcm_flip_adaptive()) { GCM_PENDING_SET(1); gcm_flip_adaptive_poll(); return; }
     /* GCM_FLIP_NEEDS_FIFO=1: only mark a flip pending once the walker has
      * actually consumed up to `put`.
@@ -1290,10 +1378,20 @@ void cellGcmTickVBlank(void) { s_vblank_count++; GCM_PENDING_SET(1); }
 void cellGcmTickFlip(void)
 {
     if (gcm_flip_adaptive()) { gcm_flip_adaptive_poll(); return; }
-    /* Same rule as cellGcm_request_tick: a flip still ahead of the drain has
-     * not happened yet. */
+    /* PS3_GCM_FLIP_TAKE=0 (dia 19, modelo do fork ps3kit do GoW-Ascension):
+     * TODO flip WAITING completa no beat, sem exigir que o drain tenha
+     * alcancado o marker (gcm_flip_executed_take). O take foi licao do
+     * Twisted Metal (reciclagem de blocos FIFO que o walker ainda usa), mas
+     * no BLUS31004 o drain nunca alcana o marker nesse trecho e o flip nunca
+     * completa: a main fica no "while (GetFlipStatus() != DONE)
+     * sys_timer_usleep(100);" eterno de func_00292AF0 loc_00292BB0 (boot 142,
+     * [WAIT] timer_usleep lr=0x00292BB4, hle# congelado). Default 1 preserva
+     * o comportamento conservador. */
+    static int take_req = -1;
+    if (take_req < 0) { const char* e = getenv("PS3_GCM_FLIP_TAKE"); take_req = e ? atoi(e) : 1; }
+    const int executed = take_req ? gcm_flip_executed_take() : 1;
     FLIP_LOCK();
-    const int waiting = s_flip_status == CELL_GCM_FLIP_STATUS_WAITING && gcm_flip_executed_take();
+    const int waiting = s_flip_status == CELL_GCM_FLIP_STATUS_WAITING && executed;
     if (waiting) { s_flip_tick_seq = s_flip_req_seq; s_last_flip_time = ps3_system_time_us(); }
     FLIP_UNLOCK();
     if (waiting) GCM_PENDING_SET(2);
@@ -1609,6 +1707,24 @@ static void nv3089_blit(void)
                                         dst_pitch, out_x, out_y, out_w, out_h);
         if (!rok && s_nv3089.in_uv <= 0x00100010u && !s_nv3089.out_pt)
             rsx_live_draw_note_resolve(sl, s_nv3089.in_off, dl, s_gcm2d.dst_offset);
+    } else if (!rsx_live_draw_enabled()) {
+        /* Dia 27: composite NV3089 1:1 deste titulo (OffRT da GPU -> buffer de
+         * display 0x0/0x3C0000). Com o live_draw OFF a copia guest abaixo move
+         * preto: os pixels so existem no recurso da GPU. Grava uma operacao de
+         * blit no lote do backend D3D12; o render_frame executa como
+         * CopyTextureRegion na posicao do record (doc:
+         * ferramentas/patch_dia27.md). Sem OffRT para o src, nao grava nada e
+         * a copia guest segue (fallback). */
+        extern void rsx_d3d12_backend_blit_record(u32 src_off, u32 dst_off,
+                                                  u32 w, u32 h);
+        const int sl = (s_nv3089.src_dma != 0xFEED0001u);
+        const int dl = (s_gcm2d.dst_dma  != 0xFEED0001u);
+        const u32 u0 = (s_nv3089.in_uv & 0xFFFF) >> 4, v0 = (s_nv3089.in_uv >> 16) >> 4;
+        rsx_d3d12_backend_blit_record(
+            cellGcmResolveLocated(sl, s_nv3089.in_off + v0 * in_pitch + u0 * 4u),
+            cellGcmResolveLocated(dl, s_gcm2d.dst_offset + (s_nv3089.out_pt >> 16) * dst_pitch
+                                          + (s_nv3089.out_pt & 0xFFFF) * 4u),
+            out_w, out_h);
     }
     /* Only the 32-bit colour formats are handled; anything else would need a
      * per-format converter and is better skipped loudly than written wrong. */
@@ -2652,6 +2768,163 @@ static int gcm_report_hold(void)
 /* The diagnostic switches below are tested on every drain pass, and GCM_RECDBG
  * on every semaphore method. getenv walks the whole environment and showed in
  * RSX-thread profiles, so each is read once and cached, like the other knobs. */
+/* ---------------------------------------------------------------------------
+ * KIT DE ROBUSTEZ DO WALKER (dia 20, portado do ps3kit do Resistance3Port,
+ * referencias/recomps/). O walker do snapshot antigo SKIPA palavra malforme
+ * e resynca a put nos estados que o RPCS3 RECUPERA: um resync descarta
+ * comandos inteiros, as fences deixam de sair e o jogo espera label que
+ * nunca vem (o estancamento do boot 147 em hle#72000). Com o recover, o
+ * drain se autocura e o take() do flip satisfaz naturalmente (o knob
+ * PS3_GCM_FLIP_TAKE volta pra 1 sem curativos).
+ * -----------------------------------------------------------------------*/
+static u32 s_fifo_restore   = 0xFFFFFFFFu;   /* checkpoint de get; -1 = nenhum */
+static u32 s_fifo_saved_ret = 0;             /* calloff no checkpoint */
+static int s_fifo_sync_req  = 1;             /* pede checkpoint novo */
+static const char* s_fifo_rec_why = "recover";
+static u32 s_sema406e_ctx, s_sema4097_off;   /* contexto p/ gcm_walk_check */
+static unsigned long s_invalid_methods;
+
+/* GCM_FIFO_RECOVER=0: sem recovery -- CALL-in-CALL sobrescreve o retorno, RET
+ * solto resynca a put como antes. Default ligado (mesmo do Resistance3). */
+static int gcm_fifo_recover_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GCM_FIFO_RECOVER"); on = !(e && atoi(e) == 0); }
+    return on;
+}
+
+/* RPCS3 nv4097.cpp:792-797/822-827/468-479: semaforo NV4097 desalinhado e
+ * INDEX_ARRAY_DMA com location/type invalido -> recover em vez de executar. */
+static int gcm_walk_check(u32 m, u32 v)
+{
+    if (m == 0x0060u) { s_sema406e_ctx = v; return 0; }
+    if (m == 0x1D6Cu) { s_sema4097_off = v; return 0; }
+    if (m != 0x1D70u && m != 0x1D74u && m != 0x1820u) return 0;
+    if (!gcm_fifo_recover_on()) return 0;
+    if (m != 0x1820u && (s_sema4097_off & 15u)) { s_fifo_rec_why = "unaligned NV4097 semaphore"; return 1; }
+    if (m == 0x1820u && (v & ~0x11u)) { s_fifo_rec_why = "invalid INDEX_ARRAY_DMA"; return 1; }
+    return 0;
+}
+static const u32 s_rsx_valid_methods[512] = {
+    0x0F100001u, 0x00000000u, 0x00010013u, 0x00007FFFu, 0x000FFFFFu, 0xFFFFC00Fu, 0xFFFFFFFFu, 0xFFFFD067u,
+    0xFFFFFFFFu, 0x0000FFFFu, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x027B0000u, 0xFFFFFFFFu, 0x00000000u, 0xFF00FF8Bu, 0xFFFFFFFFu, 0x03FFFFFFu, 0xFFFFFFFFu,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0xC0B04C00u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0x00000000u, 0x0000FFFFu, 0xFFFFC0F0u, 0x000C0000u,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFB00FFFFu, 0x00007AFFu, 0xFFFF0000u, 0xC7000FE0u, 0xFFFFFFFFu, 0x7D7F0000u,
+    0x00000001u, 0x00000000u, 0x00000001u, 0x00000007u, 0x00000000u, 0x00000000u, 0x000007F8u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000001u, 0x00000000u, 0x00000000u, 0x00000007u, 0x00000000u, 0x00000000u, 0x0000000Fu, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000001u, 0x00000000u, 0x00000000u, 0x00000003u, 0x00000000u, 0x00000000u, 0x00000003u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000001u, 0x00000000u, 0x00000000u, 0x000000FFu, 0x00000000u, 0xC0000000u, 0x0000000Fu, 0x00000000u,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+    0x00000001u, 0x00000000u, 0x00000000u, 0x0000007Fu, 0x00000000u, 0x80000000u, 0x000000FFu, 0x00000000u,
+    0x0000000Fu, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000001u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00FF0300u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000003u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x40000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000800u, 0x00000000u, 0x00000000u,
+};
+/* GCM_INVALID_METHOD_RECOVER=0: metodos nao listados seguem como antes
+ * (armazenados/ignorados). Default ligado (mesmo do Resistance3). */
+static int gcm_invalid_method_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GCM_INVALID_METHOD_RECOVER"); on = !(e && atoi(e) == 0); }
+    return on && gcm_fifo_recover_on();
+}
+static int gcm_method_invalid(u32 reg, u32 v)
+{
+    reg &= 0xFFFCu;
+    if (s_rsx_valid_methods[reg >> 7] & (1u << ((reg >> 2) & 31u))) return 0;
+    if (!gcm_invalid_method_on()) return 0;
+    s_invalid_methods++;
+    { static int n = 0; if (PS3_LOG_FIRST(n, 16) || (s_invalid_methods & 1023u) == 0)
+        fprintf(stderr, "[cellGcmSys] Invalid RSX method 0x%04X (arg=0x%08X) at get 0x%08X (#%lu)\n",
+                reg, v, s_fifo_getoff, s_invalid_methods); }
+    s_fifo_rec_why = "invalid method";
+    return 1;
+}
+
+/* A recuperacao em si (RPCS3 RSXFIFO.cpp): volta o get pro checkpoint,
+ * descarta draw em aberto e segue. 20 recuperacoes em <2s = FIFO morta
+ * (recover-storm) -> resync total ao put, como o unmapped-get faz. */
+static void gcm_fifo_recover(const char* what, rsx_state* st, u32 put)
+{
+    static unsigned long long hist[20]; static int hn = 0, hi = 0;
+    extern unsigned long long ps3_ms_now(void);
+    const unsigned long long now = ps3_ms_now();
+    { static int n = 0; if (PS3_LOG_FIRST(n, 16))
+        fprintf(stderr, "[cellGcmSys] FIFO recover (%s) at get 0x%08X -> restore 0x%08X\n",
+                what, s_fifo_getoff, s_fifo_restore); }
+    int dead = s_fifo_restore == 0xFFFFFFFFu;
+    if (hn == 20) {
+        if (now - hist[hi] < 2000u) dead = 1;
+        hi = (hi + 1) % 20; hn--;
+    }
+    if (st && st->in_begin_end) st->in_begin_end = 0;
+    if (dead) {
+        hn = 0; hi = 0;
+        s_fifo_calloff = 0;
+        gcm_fifo_resync_why("recover-storm", &s_fifo_getoff, put);
+        s_fifo_restore = 0xFFFFFFFFu; s_fifo_sync_req = 1;
+        return;
+    }
+    s_fifo_getoff = s_fifo_restore;
+    s_fifo_calloff = s_fifo_saved_ret;
+#ifdef _WIN32
+    Sleep(2);
+#endif
+    hist[(hi + hn) % 20] = now;
+    hn++;
+}
+
 static void gcm_rsx_process_fifo_unlocked(void)
 {
     { static unsigned _n = 0; static unsigned long long _t0 = 0;
@@ -2817,6 +3090,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
             break;
         }
         u32 w = vm_read32(ea);
+        /* Rollback address num boundary de comando (RPCS3 RSXThread.cpp:886):
+         * o ponto pra onde o recover volta se o decode desalinhar. */
+        if (s_fifo_sync_req && !s_state.in_begin_end) {
+            s_fifo_restore = s_fifo_getoff; s_fifo_saved_ret = s_fifo_calloff; s_fifo_sync_req = 0; }
         /* Only remember offsets BELOW put -- those are positions in the
          * ring the title is writing. A park in another region is where the
          * walker gave up, not how far it got through the ring. */
@@ -2824,6 +3101,27 @@ static void gcm_rsx_process_fifo_unlocked(void)
         s_tr_off[s_tr_i % GCM_TRACE_N] = s_fifo_getoff;
         s_tr_w[s_tr_i % GCM_TRACE_N] = w;
         s_tr_i++;
+        /* D2 (dia 29): o walker pousou num offset de marker pendente? Marcou
+         * alcançado (o ramo 0xFEAD abaixo dispara) ou CRUZADO com outra
+         * palavra (o jogo sobrescreveu/saltou o marker — a pista de onde ele
+         * se perde). O NOP-skip nunca pula palavra não-zero, então o get
+         * sempre pousa exato num marker vivo. */
+        { const u32 seen = s_mk_i < GCM_MK_TRACK ? s_mk_i : GCM_MK_TRACK;
+          for (u32 k = 0; k < seen; k++) {
+              const u32 idx = (s_mk_i - 1u - k) % GCM_MK_TRACK;
+              if (s_mk_st[idx] != 0 || s_mk_off[idx] != s_fifo_getoff) continue;
+              if ((w & 0xFFFFFF00u) == GCM_FLIP_MARKER) { s_mk_st[idx] = 1; }
+              else {
+                  s_mk_st[idx] = 2;
+                  { static int fl = -1; static int _n = 0;
+                    if (fl < 0) fl = getenv("FLIPDBG") ? 1 : 0;
+                    if (fl && PS3_LOG_FIRST(_n, 24))
+                        fprintf(stderr, "[FLIPX] seq=%u io=0x%08X palavra=0x%08X"
+                                        " (marker sobrescrito/saltado) get=0x%08X%c",
+                                s_mk_seq[idx], s_mk_off[idx], w, s_fifo_getoff, 10); }
+              }
+              break;
+          } }
         if (w && ((w & 0xE0000003u) == 0x20000000u || (w & 3u) == 1u || (w & 3u) == 2u)) {
             s_cf_off[s_cf_i % 8] = s_fifo_getoff; s_cf_w[s_cf_i % 8] = w; s_cf_i++; }
         /* GCM_WORD_STATS=<secs>: NOP words vs headers vs jumps/calls/returns
@@ -2846,7 +3144,11 @@ static void gcm_rsx_process_fifo_unlocked(void)
               const unsigned long long now = ps3_ms_now();
               if (!t0) t0 = now;
               if (now - t0 >= (unsigned long long)ws * 1000u) {
-                  fprintf(stderr, "[words] nop=%llu hdr=%llu jump=%llu call=%llu ret=%llu get=0x%08X put=0x%08X jumps:",
+                  u32 pend = 0;
+                  { const u32 seen = s_mk_i < GCM_MK_TRACK ? s_mk_i : GCM_MK_TRACK;
+                    for (u32 k = 0; k < seen; k++)
+                        if (s_mk_st[k] == 0) pend++; }
+                  fprintf(stderr, "[words] nop=%llu hdr=%llu jump=%llu call=%llu ret=%llu get=0x%08X put=0x%08X pend=%u jumps:",
                           nop, hdr, jmp, cal, ret, s_fifo_getoff, put);
                   for (u32 t = 4; t >= 1; t--) { u32 q = (s_cf_i - t) % 8;
                       fprintf(stderr, " %08X@%08X", s_cf_w[q], s_cf_off[q]); }
@@ -2886,7 +3188,28 @@ static void gcm_rsx_process_fifo_unlocked(void)
         if (park_off && (s_fifo_getoff != park_off || !is_jump || jump_tgt != park_off))
             park_off = 0;
 
+        /* Desync de palavra (RPCS3 RSXFIFO.cpp:487): bits nao-method sem ser
+         * JUMP/CALL/RET -- recover em vez de skipar (o skip desalinhava o
+         * decode e as fences deixavam de sair). */
+        { const int is_ret_form = (w & 0xFFFF0003u) == 0x00020000u;
+          /* FIX dia 31: 0xFEADxxxx (flip marker) NÃO é comando malformado —
+           * FEAD0101 & E0000003 = A0000001 ≠ 1 engana o is_jump e o recover
+           * engolia TODO marker desde sempre (FLIPDEC/FLIPMARK=0, boot 176).
+           * Excluir FEAD daqui deixa a palavra cair no ramo do marker abaixo. */
+          if (gcm_fifo_recover_on() && (w & 0xA0030003u)
+              && (w & 0xFFFF0000u) != 0xFEAD0000u
+              && !is_jump && !is_ret_form && (w & 3u) != 2u) {
+              s_fifo_rec_why = "malformed command"; goto fifo_recover; } }
         if ((w & 0xFFFF0000u) == 0xFEAD0000u) {
+            /* FLIPDEC (dia 30): o walker CHEGOU a uma palavra 0xFEADxxxx —
+             * prova qual ramo a engole (marker/else) ou se o decode morre
+             * antes (o misterinho do 175: FEAD0101@0x261A8 na janela de
+             * stats com FLIPMARK=0). */
+            { static int fl = -1; static u32 n = 0;
+              if (fl < 0) fl = getenv("FLIPDBG") ? 1 : 0;
+              if (fl && (++n <= 12 || (n % 512u) == 0))
+                  fprintf(stderr, "[FLIPDEC] w=0x%08X get=0x%08X put=0x%08X n=%u%c",
+                          w, s_fifo_getoff, put, n, 10); }
             /* lv1 driver flip: statically-linked libgcm cellGcmSetFlip writes
              * this word into the FIFO instead of calling any import. Fire the
              * flip (status/count/handler) and STOP this drain so the ticker's
@@ -2914,7 +3237,19 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  * guest-visible half of the request. */
                 gcm_set_current_display_buffer(w & 7u);
                 s_flip_pending = 1;
-                s_flip_request_count++;
+                /* F1a (dia 29): o bump de s_flip_request_count saiu DAQUI —
+                 * agora acontece na ENTRADA (gcm_flip_into_fifo), senão cada
+                 * flip contaria 2x. Este ramo continua marcando o flip como
+                 * alcançado (s_fifo_flips_reached) para o take/executed. */
+                /* FLIPDBG (dia 28): marker ALCANCADO pelo drain — contra o
+                 * [FLIPREQ] (pedido na fila) diz se a Fase A para de drenar
+                 * markers ou de pedi-los. Primeiros 24 e 1 a cada 256. */
+                { static int fl = -1; static u32 n = 0;
+                  if (fl < 0) fl = getenv("FLIPDBG") ? 1 : 0;
+                  if (fl && (++n <= 24 || (n % 256u) == 0))
+                      fprintf(stderr, "[FLIPMARK] buf=%u cnt=%u q/r=%u/%u n=%u%c",
+                              w & 7u, s_flip_request_count,
+                              s_fifo_flips_queued, s_fifo_flips_reached, n, 10); }
                 /* Not past `queued`: a resync may already have written off
                  * this flip. */
                 if (s_fifo_flips_reached != s_fifo_flips_queued) s_fifo_flips_reached++;
@@ -3134,6 +3469,11 @@ static void gcm_rsx_process_fifo_unlocked(void)
                 ((s_fifo_getoff + 4) >> 20) == ((s_fifo_getoff + count * 4) >> 20)) {
                 const u32 dea = gcm_io2ea(s_fifo_getoff + 4);
                 if (dea) {
+                    { /* validacao so do primeiro (m,v) do run: barato e pega o
+                       * desync. subch 7 fora (USER COMMAND tem decode proprio). */
+                      const u32 v0 = vm_read32(dea);
+                      if (gcm_method_invalid((subch << 13) | method, v0)) goto fifo_recover;
+                      if (subch != 7 && gcm_walk_check(method, v0)) goto fifo_recover; }
                     if (type == 0 && rsx_process_vp_run(&s_state, method, vm_base + dea, count)) {
                         s_fifo_getoff += 4 + count * 4;
                         continue;
@@ -3149,6 +3489,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
                 u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);
                 if (!dea) break;
                 u32 m = (type == 0) ? method + i * 4 : method;
+                { const u32 v0 = vm_read32(dea);
+                  if (subch != 7 && gcm_method_invalid((subch << 13) | m, v0)) goto fifo_recover;
+                  if (subch == 0 && gcm_walk_check(m, v0)) goto fifo_recover; }
                 /* GCM_SET_USER_COMMAND is method 0xEB00, which this decode
                  * splits into subchannel 7 / method 0x0B00 -- so it was landing
                  * in the 2D engine path and being dropped as unrecognised. It
@@ -3304,6 +3647,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
         { static int _uw = 0; if (PS3_LOG_FIRST(_uw, 16) && getenv("RTT_DUMP"))
             fprintf(stderr, "[FIFOUW] unknown word 0x%08X at getoff 0x%X\n", w, s_fifo_getoff); }
         s_fifo_getoff += 4;                    /* unknown word: skip */
+    fifo_recover:
+        gcm_fifo_recover(s_fifo_rec_why, &s_state, put);
+        why = "recover";
+        break;
     }
 
     /* Walker watchdog. Everything above recovers from a *recognised* stall --
@@ -3788,6 +4135,17 @@ static s32 gcm_flip_request(u32 bufferId, int in_fifo)
         s_flip_request_count++;
         s_flip_direct_pending = 1;
     }
+    /* FLIPDBG (dia 28, roteiro 2): pedido de flip — caminho (fifo=1 = marker
+     * na FIFO ainda nao drenado; fifo=0 = direto), buffer e offset resolvido
+     * do display buffer. Primeiros 24 e 1 a cada 256: durante a Fase A o
+     *contador s_flip_request_count congela e os gates de present skipam. */
+    { static int fl = -1; static u32 n = 0;
+      if (fl < 0) fl = getenv("FLIPDBG") ? 1 : 0;
+      if (fl && (++n <= 24 || (n % 256u) == 0))
+          fprintf(stderr, "[FLIPREQ] buf=%u fifo=%d seq=%u cnt=%u off=0x%08X n=%u%c",
+                  bufferId, in_fifo, s_flip_req_seq, s_flip_request_count,
+                  s_display_buffers[bufferId % CELL_GCM_MAX_DISPLAY_BUFFER_NUM].offset,
+                  n, 10); }
     /* Flip requested but not yet shown: a subsequent cellGcmSetWaitFlip blocks
      * until the present thread's cellGcmTickFlip marks it done (vsync). */
     FLIP_LOCK();
@@ -3837,6 +4195,25 @@ static int gcm_flip_into_fifo(u32 ctx, u32 bufferId)
     if (gcm_ea2io(cur) == 0xFFFFFFFFu) return 0;
     vm_write32(cur, GCM_FLIP_MARKER | bufferId);
     s_fifo_flips_queued++;
+    /* F1a (dia 29): o flip é CONTADO NA ENTRADA, não quando o drain alcançar o
+     * marker — o boot 174 provou que o drain nunca alcança (FLIPMARK=0 de ~3.970
+     * markers); com fc=0 o dup-gate do ticker dupava para sempre e o boundary do
+     * clear nunca tinha flip novo. O bump do ramo do marker NO DRAIN foi removido
+     * para manter 1 contagem por flip. */
+    s_flip_request_count++;
+    /* D1 (dia 29): registrar o marker pendente + [FLIPQ] com put/get na escrita —
+     * mostra se put alguma vez avança sobre o marker. */
+    { const u32 io = gcm_ea2io(cur);
+      const u32 slot = s_mk_i % GCM_MK_TRACK;
+      s_mk_off[slot] = io; s_mk_seq[slot] = s_flip_req_seq + 1u; s_mk_st[slot] = 0;
+      s_mk_i++;
+      { static int fl = -1; static u32 n = 0;
+        if (fl < 0) fl = getenv("FLIPDBG") ? 1 : 0;
+        if (fl && (++n <= 24 || (n % 256u) == 0))
+            fprintf(stderr, "[FLIPQ] n=%u seq=%u io=0x%08X put=0x%08X get=0x%08X cur=0x%08X buf=%u%c",
+                    n, s_mk_seq[slot], io,
+                    vm_read32(GCM_CONTROL_GUEST_ADDR + 0), s_fifo_getoff,
+                    cur, bufferId, 10); } }
     /* Wrap here, on the guest thread, once the ring is nearly used -- what the
      * SDK's buffer-full callback does. Otherwise the drain thread recycles it
      * (see "recycled the title's own ring"), rewriting ctx->current and put

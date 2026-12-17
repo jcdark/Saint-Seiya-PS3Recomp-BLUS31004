@@ -82,6 +82,13 @@ int64_t sys_mutex_lock(ppu_context* ctx);
 int64_t sys_mutex_trylock(ppu_context* ctx);
 int64_t sys_mutex_unlock(ppu_context* ctx);
 
+/* Dia 21: libera os mutexes que a thread <tid> ainda segura ao sair.
+ * Executado NA propria thread (a dona), portanto o Leave do host e legal.
+ * Mata a classe "thread morreu com lock no bolso -> proximo Enter eterno"
+ * (congelamento pos-START do boot 149: main presa em sys_mutex_lock sem
+ * retorno dentro de func_00295168, hle#994000, tela preta draws:1). */
+void sys_mutex_release_all_owned(uint64_t tid);
+
 /* Registration */
 void sys_mutex_init(lv2_syscall_table* tbl);
 

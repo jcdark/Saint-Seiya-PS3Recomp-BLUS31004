@@ -235,6 +235,7 @@ static void host_path(char* out, size_t cap, const char* guest)
 #define FS_MAX 256
 static FILE* g_files[FS_MAX];
 static uint8_t g_fd_usm[FS_MAX];
+static long    g_fd_eof[FS_MAX];   /* PS3_EOF_PATH: EOF a partir deste offset (0 = desligado) */
 static char    g_fd_path[FS_MAX][192];   /* guest path per fd (diagnostics) */   /* 1 if this fd is an open .usm movie (read tracker) */
 static DIR*  g_dirs[FS_MAX];
 /* Last transfer direction on each fd's stream: 0 none, 1 read, 2 write.
@@ -428,6 +429,24 @@ static void cellFsOpen(ppu_context* ctx)
     if (fd < 0) { fclose(f); ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_EMFILE; return; }
     if (fd_ptr) vm_write32(fd_ptr, (uint32_t)fd);
     g_fd_usm[fd] = (strstr(gpath, ".usm") != nullptr) ? 1 : 0;
+    /* PS3_EOF_PATH="<substring>,<bytes>": truncar por CAMINHO, não por fd. O fd de
+     * um filme varia com a ordem de opens do boot; o caminho não. Toda leitura
+     * além de <bytes> (síncrona, AIO, WithOffset) devolve EOF, o demuxer CRI vê
+     * fim de stream e o filme "termina" na hora -- que é o que destrava a tela
+     * seguinte (o jogo não sai do OPENING.usm enquanto o stream não acaba). O
+     * cabeçalho CRID (primeira página, 10240 bytes) continua sendo entregue para
+     * o parse inicial não virar erro. Knob de teste, não correção. */
+    { static char eofp_sub[128]; static long eofp_lim = -1; static int _ep = -1;
+      if (_ep < 0) { const char* e = ps3_env_once("PS3_EOF_PATH");
+          if (e) { const char* c = strchr(e, ',');
+              eofp_lim = c ? atol(c + 1) : -1;
+              if (c && eofp_lim >= 0) { size_t L = (size_t)(c - e); if (L >= sizeof eofp_sub) L = sizeof eofp_sub - 1;
+                  memcpy(eofp_sub, e, L); eofp_sub[L] = 0; }
+              else eofp_lim = -1; }
+          _ep = 1; }
+      if (fd >= 0 && fd < FS_MAX) {
+          g_fd_eof[fd] = (eofp_lim >= 0 && eofp_sub[0] && strstr(gpath, eofp_sub)) ? eofp_lim : 0;
+          if (g_fd_eof[fd]) fprintf(stderr, "[fs] PS3_EOF_PATH: '%s' -> fd %d truncado em %ld bytes\n", gpath, fd, eofp_lim); } }
     /* FS_CALLER=1: name the guest function that opened each file. A title whose
      * streaming layer opens a file and never reads it (You Don't Know Jack's
      * movies) is diagnosed from the opener: its sibling read path is the one
@@ -552,7 +571,7 @@ static void cellFsClose(ppu_context* ctx)
         if (f) {
             if (g_fd_usm[fd] && ps3_env_once("PS3_FSLOG_READS")) fprintf(stderr, "[USMRD] CLOSE usm fd=%d\n", fd);
             __atomic_store_n(&g_files[fd], (FILE*)nullptr, __ATOMIC_RELEASE);
-            g_fd_usm[fd] = 0; g_fd_dir[fd] = 0;
+            g_fd_usm[fd] = 0; g_fd_dir[fd] = 0; g_fd_eof[fd] = 0;
         }
     }
     if (f) fclose(f);
@@ -611,6 +630,15 @@ static void cellFsRead(ppu_context* ctx)
           if (!once++) fprintf(stderr, "[fs] PS3_FSLOG_EOF: fd=%d truncated at %ld bytes\n", fd, elim);
           n = 0;
       } }
+    /* PS3_EOF_PATH (resolvido no open): leitura além do limite -> ERRO de I/O.
+     * Antes devolvia EOF limpo (nread=0), mas o demux do BLUS31004 trata n=0
+     * como retry e o filme nunca termina; CELL_FS_EIO é fim FATAL de stream,
+     * que leva o player CRI Mana ao status de erro/end e a FSM do jogo segue. */
+    if (fd >= 0 && fd < FS_MAX && g_fd_eof[fd] > 0 && fpos_before >= g_fd_eof[fd]) {
+        static int once = 0;
+        if (!once++) fprintf(stderr, "[fs] PS3_EOF_PATH: fd=%d ERRO a partir de %ld bytes (pos=%ld)\n", fd, g_fd_eof[fd], fpos_before);
+        ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_EIO; return;
+    }
     if (g_fd_usm[fd] && ps3_env_once("PS3_FSLOG_READS")) fprintf(stderr, "[USMRD] READ usm fd=%d nbytes=%llu -> %zu magic=%02X%02X%02X%02X pos=%ld lr=0x%08X\n", fd, (unsigned long long)nbytes, n, vm_base[buf], vm_base[buf+1], vm_base[buf+2], vm_base[buf+3], fpos_before, (uint32_t)ctx->lr);
     /* PS3_FSLOG_READS=<fd>: log every read on one descriptor. PS3_FSLOG caps at 20
      * lines and they are all spent before a movie ever opens, so it cannot
@@ -1191,7 +1219,14 @@ static void fs_aio_submit(ppu_context* ctx, bool write)
 
     size_t n = 0;
     int32_t err = CELL_FS_ENOENT;
-    if (FILE* f = fd_file(fd)) {
+    /* PS3_EOF_PATH: AIO de leitura além do limite -> completa com 0 bytes
+     * (callback roda igual, err=OK, n=0), que é o contrato de um fim de stream. */
+    if (!write && fd >= 0 && fd < FS_MAX && g_fd_eof[fd] > 0 && (int64_t)offset >= g_fd_eof[fd]) {
+        static int once = 0;
+        if (!once++) fprintf(stderr, "[fs] PS3_EOF_PATH: aio fd=%d off=%llu EOF (%ld)\n", fd, (unsigned long long)offset, g_fd_eof[fd]);
+        err = CELL_OK;
+    }
+    else if (FILE* f = fd_file(fd)) {
         if (ppu_vm_size && (uint64_t)buf + size > ppu_vm_size) size = ppu_vm_size - buf;
         fs_prefault(buf, size);   /* a read fills it, a write makes the kernel read it: both trap on reserved pages */
         /* AIO transfers are absolute: they must not move the fd's own
@@ -1253,6 +1288,11 @@ static void fs_io_with_offset(ppu_context* ctx, int write)
     uint32_t n_ptr  = (uint32_t)ctx->gpr[7];
     FILE* f = fd_file(fd);
     if (!f) { ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_EBADF; return; }
+    /* PS3_EOF_PATH: leitura com offset absoluto além do limite -> nread=0. */
+    if (!write && fd >= 0 && fd < FS_MAX && g_fd_eof[fd] > 0 && (int64_t)offset >= g_fd_eof[fd]) {
+        if (n_ptr) vm_write64(n_ptr, 0);
+        ctx->gpr[3] = CELL_OK; return;
+    }
     if (ppu_vm_size && (uint64_t)buf + size > ppu_vm_size) size = ppu_vm_size - buf;
     fs_prefault(buf, size);   /* written by a read, read by a write: same reserved-page trap */
     size_t n = 0;

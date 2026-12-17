@@ -20,6 +20,11 @@
 #include "../../runtime/platform/win32_compat.h"   /* GetTickCount64 on POSIX */
 #include "../../runtime/ppu/ppu_memory.h"   /* GUEST_PTR, vm_write*: guest EA -> host */
 #include "ps3emu/log_first.h"
+#include "../../runtime/ppu/ppu_tls.h"   /* FIX dia 41: PPU_THREAD_LOCAL */
+/* FIX dia 41: contexto PPU ativo + dump de pilha guest (ppu_loader.cpp) --
+ * prova de qual funcao guest pediu o pad quando um press admitiu. */
+extern PPU_THREAD_LOCAL void* g_active_ctx;
+extern void ppu_dump_guest_stack(void* ctx, const char* tag);
 
 /* PAD_CLOCK=flips: PAD_SCRIPT and PAD_STICK times count guest flips instead of
  * wall-clock seconds. A loaded machine runs a title at a third of its usual
@@ -140,6 +145,18 @@ static int  pad_lock_try(void) { return !__atomic_test_and_set(&s_poll_lock, __A
 static void pad_lock(void)     { while (!pad_lock_try()) pad_yield(); }
 static void pad_unlock(void)   { __atomic_clear(&s_poll_lock, __ATOMIC_RELEASE); }
 
+/* FIX dia 41: sob PAD_FILE o pad virtual existe em TODOS os ports que o
+ * titulo escaneia. O titulo (BLUS31004) chama SetPortSetting em 0..6 e
+ * GetData em 0..3 (log 196), mas so o port 0 era reportado conectado --
+ * uma FSM que amarra o input ao status de conectado do port que decide
+ * ler nunca via pad. Sem PAD_FILE: zero mudanca de comportamento. */
+static int pf_vconn41(int i)
+{
+    static int s_pf41 = -1;
+    if (s_pf41 < 0) { const char* e = getenv("PAD_FILE"); s_pf41 = (e && *e) ? 1 : 0; }
+    return (s_pf41 && i >= 0 && i < CELL_PAD_MAX_PORT_NUM) ? 1 : 0;
+}
+
 /* CELL_PAD_STATUS_ASSIGN_CHANGES: a port whose reported connection changed
  * since the title last asked (cellPadGetInfo/GetInfo2/PeriphGetInfo), as
  * libpad reports a controller plugged in or taken away. */
@@ -148,7 +165,7 @@ static int s_port_changed[PAD_MAX_HOST_PORTS];
 static void pad_track_assign(void)
 {
     for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
-        const int on = s_host_state[i].connected || i == 0;   /* port 0: the virtual pad */
+        const int on = s_host_state[i].connected || i == 0 || pf_vconn41(i);   /* FIX 41 */
         if (on != s_port_reported[i]) { s_port_reported[i] = on; s_port_changed[i] = 1; }
     }
 }
@@ -948,9 +965,16 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
     }
 skip_inject: ;
 
-    if (port_no >= PAD_MAX_HOST_PORTS || (!s_host_state[port_no].connected && port_no != 0)) {
+    /* PAD_FILE ativo: ports 0..max passam mesmo sem controle físico -- o título
+     * (BLUS31004) pola o port 2 na tela de título (connected=0) e o goto emit
+     * abaixo pulava o bloco PAD_FILE inteiro antes da admissão. O pad de
+     * arquivo é o dispositivo de verdade aqui. */
+    { static int s_pf_gate = -1;
+      if (s_pf_gate < 0) { const char* e = getenv("PAD_FILE"); s_pf_gate = (e && *e) ? 1 : 0; }
+      if (port_no >= PAD_MAX_HOST_PORTS
+          || (!s_host_state[port_no].connected && port_no != 0 && !s_pf_gate)) {
         goto emit;   /* data stays zeroed -> len=0 */
-    }
+      } }
     /* port 0 is always a valid (virtual) pad; s_host_state[0] is neutral if no
      * physical device, which yields no-buttons-pressed data below. */
 
@@ -997,7 +1021,7 @@ skip_inject: ;
      * human at the pad. Env-gated test scaffolding, off by default. */
     { static int s_ap = -1; static unsigned s_apn = 0;
       if (s_ap < 0) s_ap = getenv("PAD_AUTOPRESS") ? 1 : 0;
-      if (s_ap && port_no == 0) {
+      if (s_ap && port_no < 8) {
           unsigned ph = s_apn++ % 240;
           if (ph < 12)
               data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= 0x40;   /* CROSS */
@@ -1033,7 +1057,7 @@ skip_inject: ;
                      *p ? " -- TRUNCATED at 256, the rest are ignored" : "");
           }
       }
-      if (s_sc && port_no == 0) {
+      if (s_sc && port_no < 8) {
           double now = pad_clock(t0);
           /* Latch, do not window. A fixed time window is missed whenever the
            * title stops polling the pad for longer than the window (it does
@@ -1073,20 +1097,69 @@ skip_inject: ;
       if (s_pf < 0) { const char* e = getenv("PAD_FILE");
                       s_pf = (e && *e) ? 1 : 0;
                       if (s_pf) { strncpy(pf_path, e, sizeof pf_path - 1); pf_path[sizeof pf_path - 1] = 0; } }
-      if (s_pf && port_no == 0) {
+      /* O título (BLUS31004) pola GetData num port != 0 na tela de título
+       * (GSTACK amostrado: r3=2) e o port 0 para de ser pollado depois do
+       * boot -- a admissão restrita ao port 0 deixava o arquivo intacto pra
+       * sempre. O pad virtual é o port que o título decide pollar. */
+      if (s_pf && port_no < 8) {
+          { static unsigned char seen[8];
+            if (!seen[port_no]++)
+                printf("[cellPad] PAD_FILE: primeiro poll no port %u\n", port_no); }
+          /* JANELAS de poll (dia 21): o START pendente do 149 nao admitiu
+           * porque as janelas de poll do titulo sao intermitentes. Mapa
+           * barato: a cada 2s por porta, a transicao 0<->n logs ABRE/FECHA
+           * (2 linhas por transicao, sem inundar o log). */
+          { static unsigned w_cnt[8], w_prev[8];
+            static unsigned long long w_t0[8];
+            const unsigned long long w_now = GetTickCount64();
+            w_cnt[port_no]++;
+            if (!w_t0[port_no]) w_t0[port_no] = w_now;
+            if (w_now - w_t0[port_no] >= 2000) {
+                if (w_cnt[port_no] && !w_prev[port_no])
+                    printf("[PADPOLL] port %u janela ABRE (%u polls/2s)\n",
+                           port_no, w_cnt[port_no]);
+                else if (!w_cnt[port_no] && w_prev[port_no])
+                    printf("[PADPOLL] port %u janela FECHA\n", port_no);
+                w_prev[port_no] = w_cnt[port_no];
+                w_cnt[port_no] = 0;
+                w_t0[port_no] = w_now;
+            } }
+          /* tick periódico: prova que o poll continua (ou parou) na tela atual */
+          { static unsigned tick;
+            if ((++tick & 0x1FF) == 0)
+                printf("[cellPad] PAD_FILE tick port=%u held=%d\n", port_no, held_n); }
           if (held_n <= 0) {
               FILE* f = fopen(pf_path, "rb");
+              if (!f) { static int warned;
+                  if (!warned++) printf("[cellPad] PAD_FILE: fopen('%s') FALHOU\n", pf_path); }
               if (f) {
                   char buf[64]; buf[0] = 0;
-                  if (fgets(buf, sizeof buf, f)) {
+                    { /* telemetria: o que o fgets traz de verdade (a cada 128 polls) */
+                      char* rc = fgets(buf, sizeof buf, f);
+                      static unsigned ftick;
+                      if ((++ftick & 0x7F) == 1)
+                          printf("[cellPad] PAD_FILE fgets rc=%s buf='%s' errno=%d\n",
+                                 rc ? "ok" : "NULL", buf, errno); }
+                  if (buf[0]) {
                       char* rest;
                       unsigned m = (unsigned)strtoul(buf, &rest, 0);
                       int n = (int)strtol(rest, 0, 0);
                       if (m) { held_mask = m; held_n = n > 0 ? n : 40;
-                               printf("[cellPad] PAD_FILE press 0x%04X\n", m); fflush(stdout); }
+                               printf("[cellPad] PAD_FILE press 0x%04X (port %u)\n", m, port_no); fflush(stdout);
+                               { /* FIX dia 41: cadeia guest na admissao (3 primeiras) */
+                                 static int n_gst41 = 0;
+                                 if (g_active_ctx && n_gst41 < 3) {
+                                     n_gst41++;
+                                     ppu_dump_guest_stack(g_active_ctx, "PADPRESS"); } }
+                               /* esvazia UMA vez na admissao. O esvaziamento ficava
+                                * AQUI FORA, a cada poll com held ativo -- e com a
+                                * celula de statics duplicada de held "eterno" (o jogo
+                                * nunca consome o report dela), o arquivo era truncado
+                                * a cada poll: nenhum input novo chegava mais (os 6
+                                * STARTs da rajada do boot 148 nunca admitiram). */
+                               FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
                   }
                   fclose(f);
-                  if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
               }
           }
           if (held_n > 0) {
@@ -1270,7 +1343,7 @@ s32 cellPadGetInfo(CellPadInfo2* info)
      * info+0x208+port -- saw port 0 disconnected and never polled the pad. */
     for (u32 i = 0; i < CELL_PAD_MAX_PORT_NUM; i++) {
         int on = (i < s_max_connect && i < PAD_MAX_HOST_PORTS &&
-                  (s_host_state[i].connected || i == 0));
+                  (s_host_state[i].connected || i == 0)) || pf_vconn41((int)i);
         vm_write16(gaddr + 0x00C + i * 2, on ? 0x054C : 0);   /* vendor: Sony  */
         vm_write16(gaddr + 0x10A + i * 2, on ? 0x0268 : 0);   /* product: DS3  */
         vm_write8(gaddr + 0x208 + i, (u8)((on ? CELL_PAD_STATUS_CONNECTED : 0) | pad_status_take(i)));
@@ -1295,11 +1368,12 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
     info->max_connect = s_max_connect;
 
     u32 connected = 0;
-    for (u32 i = 0; i < s_max_connect && i < PAD_MAX_HOST_PORTS; i++) {
+    for (u32 i = 0; i < s_max_connect && i < CELL_PAD_MAX_PORT_NUM; i++) {   /* FIX 41: 7 ports */
         /* Always present a virtual pad on port 0 (standard emulator behavior) so
          * boot flows that block until a controller is connected can proceed even
          * with no physical device attached. */
-        if (s_host_state[i].connected || i == 0) {
+        if ((i < PAD_MAX_HOST_PORTS && s_host_state[i].connected) || i == 0 ||
+            pf_vconn41((int)i)) {
             info->port_status[i]       = CELL_PAD_STATUS_CONNECTED | pad_status_take(i);
             info->port_setting[i]      = s_port_setting[i];
             info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
@@ -1354,7 +1428,8 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
     for (u32 i = 0; i < s_max_connect && i < CELL_PAD_MAX_PORT_NUM; i++) {
         /* Same virtual-pad-on-port-0 rule as cellPadGetInfo2, so both views of
          * the ports agree (a game that cross-checks them must see one truth). */
-        if ((i < PAD_MAX_HOST_PORTS && s_host_state[i].connected) || i == 0) {
+        if ((i < PAD_MAX_HOST_PORTS && s_host_state[i].connected) || i == 0 ||
+            pf_vconn41((int)i)) {
             info->port_status[i]       = CELL_PAD_STATUS_CONNECTED | pad_status_take(i);
             info->port_setting[i]      = s_port_setting[i];
             info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
