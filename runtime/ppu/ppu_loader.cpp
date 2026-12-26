@@ -2972,6 +2972,7 @@ static float bgm_gain_now(void)
  * cellAudio.c (linkage C): com fala ativa o ganho do AGC nao sobe. Chamado
  * da thread de mix; so' le as globais acima (mesma concorrencia do duck). */
 extern "C" int ps3_bgm_voice_active(void) { return bgm_voice_active(); }
+static uint32_t g_amb;        /* DIA 75w2: slots com som ambiente (20000/22050 Hz) */
 static uint32_t g_demo_mus;   /* DIA 75u12: slots com musica de DEMO */
 /* DIA 75u12: a musica da DEMO tem ganho fixo, sem duck (PS3_DEMO_MUSIC_GAIN, padrao 0.30). */
 static float bgm_music_gain(int i)
@@ -2979,6 +2980,11 @@ static float bgm_music_gain(int i)
     static float dg = 0.0f;
     if (dg <= 0.0f) { const char* e = getenv("PS3_DEMO_MUSIC_GAIN"); float f = e ? (float)atof(e) : 0.0f;
         dg = (f > 0.0f && f <= 1.0f) ? f : 0.30f; }
+    if ((g_amb >> i) & 1u) {   /* DIA 75w2 */
+        static float ag = -1.0f;
+        if (ag < 0.0f) { const char* e = getenv("PS3_AMB_GAIN"); ag = e ? (float)atof(e) : 0.03f; }
+        return ag;
+    }
     return ((g_demo_mus >> i) & 1u) ? dg : g_bgm_gain * bgm_gain_now();
 }
 extern "C" uint32_t ps3_bgm_fix_word(uint32_t ea, uint32_t w)   /* dia 74o: visivel ao store inline */
@@ -3075,7 +3081,17 @@ static void bgm_set_track(int i, uint8_t* ls, uint32_t size)
     pos = _v75_be(ls + 0x18u);
     if (_v75_be(ls + 0xCu) == 1u && g_bgm_kind[i] != 3 && g_bgm_kind[i] != 4
         && pos < 4800u && (!(g_set_prev & bit) || pos < g_set_pos[i])) {
-        if (_v75_be(ls + 0x10u) == 48000u) { if (!g_set_born) g_set_first = (uint8_t)i; g_set_born |= bit; }
+        /* DIA 75w2: vento (20000 Hz) e cachoeira (22050 Hz) nao sao voz; falas sao 24000, DEMO 48000 */
+        const uint32_t rate = _v75_be(ls + 0x10u);
+        const int amb = (rate == 20000u || rate == 22050u);
+        if (amb) g_amb |= bit; else g_amb &= ~bit;
+        if (amb) {
+            static int namb = 0;
+            bgm_set_kind(i, 1, 1);
+            if (namb < 60) { namb++;
+                fprintf(stderr, "[AMB] slot=%08X taxa=%u (n=%d)\n", g_bgm_base[i], rate, namb); fflush(stderr); }
+        }
+        else if (rate == 48000u) { if (!g_set_born) g_set_first = (uint8_t)i; g_set_born |= bit; }
         else if (g_set_over & bit) bgm_set_kind(i, g_set_def[i], 0);
         g_voice_fx[i] = (_v75_be(ls + 0x10u) == 30000u);   /* so' os bancos de efeito tem 30000 Hz */
     }

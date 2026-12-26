@@ -296,12 +296,46 @@ VMX_INL float vmx_fmaf(float x, float z, float y) {
     return fmaf(x, z, y);
 #endif
 }
-VMX_INL void vmx_vmaddfp(VMX_D, VMX_A, VMX_B, VMX_C, uint32_t vscr) { VMX_ARGS_PREP; const uint8_t* c = (const uint8_t*)c_;
+/* DIA 75x7: as 4 lanes de uma vez com FMA3, bit a bit igual ao laco escalar abaixo. Devolve 0 (nada
+ * escrito) se alguma entrada e' Inf/NaN, onde vale a regra de NaN do laco. neg: vnmsubfp = -(a*c - b). */
+#if defined(__clang__) && defined(__x86_64__)
+#include <immintrin.h>
+#include <cpuid.h>
+static int vmx_tem_fma(void) {
+    static int on = -1;
+    if (on < 0) { unsigned a, b, c = 0, d; const unsigned m = 1u << 12 | 1u << 27 | 1u << 28;   /* FMA, OSXSAVE, AVX */
+                  on = __get_cpuid(1, &a, &b, &c, &d) && (c & m) == m; }
+    return on;
+}
+__attribute__((target("fma"))) static int vmx_fma4(VMX_D, VMX_A, VMX_B, VMX_C, uint32_t vscr, int neg) {
+    const __m128i sw = _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
+    const __m128i ex = _mm_set1_epi32(0x7F800000), sg = _mm_set1_epi32((int)0x80000000u), z0 = _mm_setzero_si128();
+    __m128i x = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)a_), sw);
+    __m128i y = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)b_), sw);
+    __m128i z = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)c_), sw);
+    if (_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi32(_mm_and_si128(x, ex), ex),
+            _mm_or_si128(_mm_cmpeq_epi32(_mm_and_si128(y, ex), ex), _mm_cmpeq_epi32(_mm_and_si128(z, ex), ex))))) return 0;
+    const __m128i nj = (vscr & VMX_NJ) ? _mm_set1_epi32(0x7FFFFFFF) : z0;
+#define VMX_FL4(v) _mm_andnot_si128(_mm_and_si128(_mm_cmpeq_epi32(_mm_and_si128(v, ex), z0), nj), v)
+    x = VMX_FL4(x); y = VMX_FL4(y); z = VMX_FL4(z);
+    if (neg) y = _mm_xor_si128(y, sg);
+    __m128i r = _mm_castps_si128(_mm_fmadd_ps(_mm_castsi128_ps(x), _mm_castsi128_ps(z), _mm_castsi128_ps(y)));
+    if (neg) r = _mm_xor_si128(r, sg);
+    r = VMX_FL4(r);
+#undef VMX_FL4
+    _mm_storeu_si128((__m128i*)d_, _mm_shuffle_epi8(r, sw));
+    return 1;
+}
+#define VMX_TRY_FMA4(neg) if (vmx_tem_fma() && vmx_fma4(d_, a_, b_, c_, vscr, neg)) return;
+#else
+#define VMX_TRY_FMA4(neg)
+#endif
+VMX_INL void vmx_vmaddfp(VMX_D, VMX_A, VMX_B, VMX_C, uint32_t vscr) { VMX_TRY_FMA4(0) VMX_ARGS_PREP; const uint8_t* c = (const uint8_t*)c_;
     for (int i = 0; i < 4; i++) {
         float x = vmx_f(vmx_flush(vmx_w(a, i), vscr)), y = vmx_f(vmx_flush(vmx_w(b, i), vscr)),
               z = vmx_f(vmx_flush(vmx_w(c, i), vscr));
         vmx_sw(r, i, vmx_flush(vmx_fix(vmx_u(vmx_fmaf(x, z, y))), vscr)); } VMX_OUT; }
-VMX_INL void vmx_vnmsubfp(VMX_D, VMX_A, VMX_B, VMX_C, uint32_t vscr) { VMX_ARGS_PREP; const uint8_t* c = (const uint8_t*)c_;
+VMX_INL void vmx_vnmsubfp(VMX_D, VMX_A, VMX_B, VMX_C, uint32_t vscr) { VMX_TRY_FMA4(1) VMX_ARGS_PREP; const uint8_t* c = (const uint8_t*)c_;
     for (int i = 0; i < 4; i++) {
         float x = vmx_f(vmx_flush(vmx_w(a, i), vscr)), y = vmx_f(vmx_flush(vmx_w(b, i), vscr)),
               z = vmx_f(vmx_flush(vmx_w(c, i), vscr));

@@ -153,10 +153,6 @@ static int  s_sine_on    = -1;   /* -1 = env ainda não consultada; -2 = desisti
 static s32  s_sine_port  = -1;   /* porto sintético aberto pelo HLE, ou -1 */
 static u64  s_sine_phase = 0;    /* fase global do seno, em samples */
 
-/* SHUNT (dia 16): this do singleton com shunt ativo -- o notify rearma a
- * flag RUN ([this+0x38]) que a init do Atom desfaç ao remontar as tabelas. */
-static u32 s_shunt_this = 0;
-
 /* Event queue notification */
 typedef struct {
     int  in_use;
@@ -816,22 +812,6 @@ static void audio_notify_event_queues(void)
         if (qid)
             sys_event_queue_push_by_id(qid, 0x0000FFFFFFFEFFFFull /*source*/,
                                        0 /*CELL_AUDIO_EVENT_MIX*/, 0, 0);
-    }
-    /* Rearma a flag RUN (=0) do singleton shuntado: a init do Atom (que roda
-     * DEPOIS do shunt) remonta as tabelas de vtables e pode reescrever o
-     * campo. Só com shunt ativo -- um stop legítimo nunca existe neste fluxo
-     * (o jogo nunca chamou o start sozinho). Loga o valor sobrescrito. */
-    if (s_shunt_this) {
-        u32 f = vm_read32(s_shunt_this + 0x38);
-        if (f != 0) {
-            static unsigned _rn = 0;
-            if (_rn == 0 || (_rn % 188u) == 0)
-                fprintf(stderr, "[cellAudio] SHUNT: flag run foi %08X -> rezerando (#%u)\n",
-                        f, ++_rn);
-            else
-                _rn++;
-            vm_write32(s_shunt_this + 0x38, 0);
-        }
     }
 }
 
@@ -1493,89 +1473,13 @@ void cellAudio_register_ctx(void)
     ps3_hle_register_ctx(0xDAB029AAu, "cellAudioAddData", hle_cell_audio_add_data);
 }
 
-/* --- SHUNT do client de áudio (dia 16) -----------------------------------
- * O client é o singleton ESTÁTICO 0x1031BF4 (vptr 0x1245520; TOC do módulo
- * CRI Atom 0x12ABB50) e o jogo NUNCA o inicializa (dias 14/15: zero callers
- * do fluxo start->thread->mix; a init do Atom 0x3A0xxx abre os 5 portos e
- * faz PortStart, mas o singleton nunca nasce). Com PS3_AUDIO_SHUNT=1 o HLE
- * executa o start do PRÓPRIO JOGO (func_002BE04C, lift chunk 001) no ctx da
- * thread guest que faz o 5o cellAudioPortStart. O start faz tudo sozinho:
- * PortOpen 8ch/8blk -> [this+0x4040], PortStart, CreateNotifyEventQueue
- * (registrada em s_notify_queues; o mixing thread empurra eventos por key),
- * event flag create/set e func_002BCC58 cria a thread do mix -- que roda
- * func_002BE5B8 -> func_002BE368 -> cellAudioAddData REAL -> som. */
-extern void cellAudio_shunt_call_start(ppu_context* ctx);  /* ponte C++ (ppu_sysprx.cpp) */
+/* DIA 75w1: o SHUNT do dia 16 saiu daqui. 0x1031BF4 não é um singleton, é uma tabela de
+ * vtables: o mix gravava em 01033C34..01033D33 por cima das vtables dos efeitos e o jogo caía
+ * em chamada de virtual puro no começo da luta. PS3_AUDIO_SHUNT não tem mais efeito. */
 
-static int s_shunt_port_starts = 0;
-/* s_shunt_this declarado junto às statics do topo (usado pelo notify) */
-
-static void audio_shunt_gate(ppu_context* ctx)
-{
-    static int s_shunt_done = -1;                     /* -1 = env não consultada */
-    if (s_shunt_done == 1) return;
-    if (s_shunt_done < 0) s_shunt_done = getenv("PS3_AUDIO_SHUNT") ? 0 : 1;
-    if (s_shunt_done) return;
-    if (!s_audio_initialized) return;
-
-    int n_in_use = 0;
-    for (int q = 0; q < CELL_AUDIO_PORT_MAX; q++)
-        if (s_ports[q].in_use) n_in_use++;
-
-    s_shunt_port_starts++;
-    if (n_in_use < 5) {
-        /* o BLUS31004 abre exatamente 5 portos na init do Atom (boot 108) */
-        static int said;
-        if (!said && (s_shunt_port_starts % 5) == 0) {
-            said = 1;
-            fprintf(stderr, "[cellAudio] SHUNT: %d PortStarts, %d portos em uso (aguardando 5)\n",
-                    s_shunt_port_starts, n_in_use);
-        }
-        return;
-    }
-
-    /* client já nasceu? (notify queue registrada = start já rodou uma vez) */
-    for (int q = 0; q < CELL_AUDIO_MAX_NOTIFY_EVENT_QUEUES; q++)
-        if (s_notify_queues[q].in_use) { s_shunt_done = 1; return; }
-
-    s_shunt_done = 1;
-    const u32 this_ea = 0x1031BF4u;
-    u32 mixer_opd = vm_read32(this_ea + 0x8);
-    fprintf(stderr, "[cellAudio] SHUNT: this=%08X mixer_opd=[this+8]=%08X tid=%llu"
-            " -- executando func_002BE04C\n", this_ea, mixer_opd,
-            (unsigned long long)ctx->thread_id);
-    if (!mixer_opd) {
-        /* placeholder: OPD da vtable +0x48 = func_002BE2DC (retorno imediato).
-         * O loop do mix roda com as 8 vozes vazias; achar o mixer REAL do
-         * jogo (quem a init 0x3A0xxx registraria) é o passo seguinte. */
-        vm_write32(this_ea + 0x8, 0x1245568u);
-        fprintf(stderr, "[cellAudio] SHUNT: [this+8] era 0 -> placeholder OPD 0x1245568 (no-op)\n");
-    }
-    /* Flag RUN do loop do body (func_002BE5B8): o lifter testa (cr>>29)&1 que
-     * é o bit EQ -- o mix roda ENQUANTO [this+0x38] == 0 e o body sai quando
-     * != 0 (o stop do client, func_002BE1F0, seta +1 = "pare"). O singleton
-     * estático cru tem +0x38 = 0x1256900 (word da tabela de vtables) != 0 e a
-     * thread saía na PRIMEIRA checagem em TODOS os boots (114-117). A init
-     * órfã do módulo é quem zeraria o campo. */
-    vm_write32(this_ea + 0x38, 0);
-    s_shunt_this = this_ea;
-    const u64 save_r2 = ctx->gpr[2], save_r3 = ctx->gpr[3], save_r12 = ctx->gpr[12];
-    ctx->gpr[2] = 0x12ABB50;   /* TOC do módulo CRI Atom */
-    ctx->gpr[3] = this_ea;
-    ctx->gpr[12] = 0x002BE04Cu;
-    cellAudio_shunt_call_start(ctx);
-    ctx->gpr[2] = save_r2; ctx->gpr[3] = save_r3; ctx->gpr[12] = save_r12;
-    fprintf(stderr, "[cellAudio] SHUNT: start retornou port=%u eq=%u flag=%u\n",
-            vm_read32(this_ea + 0x4040), vm_read32(this_ea + 0x4048),
-            vm_read32(this_ea + 0x4058));
-}
-
-/* Handler ctx-aware do PortStart (NID 0x89BE28F2): comportamento real e
- * depois o gatilho do shunt -- FORA do mutex (o start faz PortOpen/PortStart
- * próprios e travaria no lock). */
 static void hle_cell_audio_port_start(ppu_context* ctx)
 {
     ctx->gpr[3] = (u64)(s64)cellAudioPortStart((u32)ctx->gpr[3]);
-    audio_shunt_gate(ctx);
 }
 
 void cellAudio_register_shunt(void)
