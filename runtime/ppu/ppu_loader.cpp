@@ -2972,6 +2972,15 @@ static float bgm_gain_now(void)
  * cellAudio.c (linkage C): com fala ativa o ganho do AGC nao sobe. Chamado
  * da thread de mix; so' le as globais acima (mesma concorrencia do duck). */
 extern "C" int ps3_bgm_voice_active(void) { return bgm_voice_active(); }
+static uint32_t g_demo_mus;   /* DIA 75u12: slots com musica de DEMO */
+/* DIA 75u12: a musica da DEMO tem ganho fixo, sem duck (PS3_DEMO_MUSIC_GAIN, padrao 0.30). */
+static float bgm_music_gain(int i)
+{
+    static float dg = 0.0f;
+    if (dg <= 0.0f) { const char* e = getenv("PS3_DEMO_MUSIC_GAIN"); float f = e ? (float)atof(e) : 0.0f;
+        dg = (f > 0.0f && f <= 1.0f) ? f : 0.30f; }
+    return ((g_demo_mus >> i) & 1u) ? dg : g_bgm_gain * bgm_gain_now();
+}
 extern "C" uint32_t ps3_bgm_fix_word(uint32_t ea, uint32_t w)   /* dia 74o: visivel ao store inline */
 {
     int i;
@@ -2996,7 +3005,7 @@ extern "C" uint32_t ps3_bgm_fix_word(uint32_t ea, uint32_t w)   /* dia 74o: visi
                     ea, off, g_bgm_gain, g_bgm_fixed);
             fflush(stderr);
         }
-        { uint32_t _gw; { float _gf = g_bgm_gain * bgm_gain_now(); memcpy(&_gw, &_gf, 4); } g_bgm_forced[i][(off == 0xD0u) ? 0 : 1] = _gw; return _gw; }   /* DIA 75u3: registra a palavra forcada */
+        { uint32_t _gw; { float _gf = bgm_music_gain(i); memcpy(&_gw, &_gf, 4); } g_bgm_forced[i][(off == 0xD0u) ? 0 : 1] = _gw; return _gw; }   /* DIA 75u3: registra a palavra forcada */
     }
     return w;
 }
@@ -3034,6 +3043,7 @@ static void bgm_set_kind(int i, uint8_t kind, int over)
     uint32_t bit = 1u << i;
     if (over && !(g_set_over & bit)) g_set_def[i] = g_bgm_kind[i];
     if (over) g_set_over |= bit; else g_set_over &= ~bit;
+    g_demo_mus &= ~bit;
     if (g_bgm_kind[i] == kind && (kind != 2 || g_voice_w3p[i])) return;
     g_bgm_kind[i] = kind;
     g_voice_w3p[i] = (kind == 2);
@@ -3051,6 +3061,7 @@ static void bgm_set_track(int i, uint8_t* ls, uint32_t size)
         if (n == 5 || n == 6) {
             for (k = 0; k < 24; k++)
                 if ((g_set_born >> k) & 1u) bgm_set_kind(k, (n == 6 && k == g_set_first) ? 2 : 1, 1);
+            if (n == 6) g_demo_mus |= g_set_born & ~(1u << g_set_first);   /* DIA 75u12 */
             if (nlog < 200) { nlog++;
                 fprintf(stderr, "[SET] conjunto de %d: %s 1o slot=%08X (n=%d)\n", n,
                         n == 6 ? "DEMO, voz no" : "musica,", g_bgm_base[g_set_first], nlog); fflush(stderr); }
@@ -3179,7 +3190,7 @@ extern "C" void ps3_bgm_fix_ls_block(uint32_t ea, uint8_t* ls, uint32_t size)
                   if (g_u3_cont <= 0 || !bgm_forced_word(i, off, _cur)) continue;
                   _rw = 1; }   /* reescrita FORA do instante do zero: a musica acompanha o duck a cada PUT */
               /* ganho calibravel, big-endian (dia 75u2; era 1.0f fixo) */
-              uint32_t _gw; float _gf = g_bgm_gain * bgm_gain_now(); memcpy(&_gw, &_gf, 4);
+              uint32_t _gw; float _gf = bgm_music_gain(i); memcpy(&_gw, &_gf, 4);
               if (_rw && _gw == _cur) continue;
               g_bgm_forced[i][(off == 0xD0u) ? 0 : 1] = _gw;
               p[0] = (uint8_t)(_gw >> 24); p[1] = (uint8_t)(_gw >> 16);
@@ -3228,7 +3239,7 @@ extern "C" void ps3_bgm_block_done(uint32_t dst, uint32_t len)
             uint32_t cur;
             uint8_t* p;
             uint8_t um[4];   /* ganho calibravel, big-endian (dia 75u2) */
-            { uint32_t _gw; { float _gf = g_bgm_gain * bgm_gain_now(); memcpy(&_gw, &_gf, 4); }
+            { uint32_t _gw; { float _gf = bgm_music_gain(i); memcpy(&_gw, &_gf, 4); }
               um[0] = (uint8_t)(_gw >> 24); um[1] = (uint8_t)(_gw >> 16);
               um[2] = (uint8_t)(_gw >> 8);  um[3] = (uint8_t)_gw; }
             if (a < dst || a + 4u > dst + len) continue;

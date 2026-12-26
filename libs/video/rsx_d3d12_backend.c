@@ -568,6 +568,62 @@ static int perf_on(void)
     if (v < 0) { const char* e = getenv("PERF"); v = e ? atoi(e) : 0; }
     return v;
 }
+/* [SHCACHE] DIA 75v1: D3DCompile com cache em disco. Um programa de vertice com fluxo leva ~0,6 s para
+ * compilar, na thread que consome o FIFO: a tela parava 3-5 s na entrada da cena e o som seguia. A chave
+ * e' o HLSL final + alvo + versao do compilador, entao mudar o decompilador invalida sozinho. */
+static unsigned long long shc_fnv(const void* p, size_t n, unsigned long long h)
+{
+    const unsigned char* b = (const unsigned char*)p;
+    for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
+    return h;
+}
+static HRESULT shc_compile(const char* src, const char* name, const char* target, ID3DBlob** out, ID3DBlob** err)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("PS3_SHADER_CACHE"); on = (e && e[0] == '0') ? 0 : 1;
+                  if (on) CreateDirectoryA("shader_cache_d3d12", NULL); }
+    const double t0 = perf_now();
+    const size_t len = strlen(src);
+    const unsigned ver = D3D_COMPILER_VERSION;
+    unsigned long long h = shc_fnv(target, strlen(target), 14695981039346656037ull);
+    h = shc_fnv(&ver, sizeof ver, h);
+    h = shc_fnv(src, len, h);
+    char path[160], tmp[200];
+    snprintf(path, sizeof path, "shader_cache_d3d12/%s_%016llx_%08x.bin", target, h, (unsigned)len);
+    unsigned long long hd[3];   /* chave, tamanho e soma do bytecode */
+    HRESULT hr = E_FAIL;
+    int hit = 0;
+    FILE* f = on ? fopen(path, "rb") : NULL;
+    if (f) {
+        ID3DBlob* b = NULL;
+        if (fread(hd, sizeof hd, 1, f) == 1 && hd[0] == h && hd[1] > 0 && hd[1] <= (16u << 20) &&
+            SUCCEEDED(D3DCreateBlob((SIZE_T)hd[1], &b)) && b &&
+            fread(b->lpVtbl->GetBufferPointer(b), 1, (size_t)hd[1], f) == (size_t)hd[1] &&
+            shc_fnv(b->lpVtbl->GetBufferPointer(b), (size_t)hd[1], h) == hd[2]) {
+            *out = b; hr = S_OK; hit = 1;
+        } else if (b) b->lpVtbl->Release(b);
+        fclose(f);
+    }
+    if (!hit) {
+        hr = D3DCompile(src, len, name, NULL, NULL, "main", target, 0, 0, out, err);
+        if (on && SUCCEEDED(hr) && *out) {   /* grava ao lado e renomeia: arquivo pela metade nunca vale */
+            snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, (unsigned long)GetCurrentThreadId());
+            const void* p = (*out)->lpVtbl->GetBufferPointer(*out);
+            hd[0] = h; hd[1] = (*out)->lpVtbl->GetBufferSize(*out); hd[2] = shc_fnv(p, (size_t)hd[1], h);
+            f = fopen(tmp, "wb");
+            if (f) {
+                int ok = fwrite(hd, sizeof hd, 1, f) == 1 && fwrite(p, 1, (size_t)hd[1], f) == (size_t)hd[1];
+                if (fclose(f) != 0) ok = 0;
+                if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
+            }
+        }
+    }
+    { static int nlog = 0;
+      if (nlog < 400) { nlog++;
+          fprintf(stderr, "[SHCACHE] %s %s %016llx %.1f ms%c", hit ? "disco" : "compilou", name, h,
+                  (perf_now() - t0) * 1000.0, 10); } }
+    return hr;
+}
 /* Debug switches read on every draw, quad or bind go through this: getenv
  * takes the CRT environment lock and scans every variable, and a dozen of
  * them per draw was a quarter of God of War HD's drain-thread time (ucrtbase
@@ -2453,8 +2509,7 @@ static int vp_get_vs(const rsx_state* st)
         }
     }
     ID3DBlob* vb = NULL; ID3DBlob* e = NULL;
-    HRESULT hr = D3DCompile(hlsl, strlen(hlsl), "guest_vp2", NULL, NULL,
-                            "main", "vs_5_0", 0, 0, &vb, &e);
+    HRESULT hr = shc_compile(hlsl, "guest_vp2", "vs_5_0", &vb, &e);
     if (e) e->lpVtbl->Release(e);
     if (FAILED(hr) || !vb) {
         static int _e=0; if (PS3_LOG_FIRST(_e, 4)) printf("[VP] per-draw VS compile FAIL (hash=0x%08X)\n", hash);
@@ -3095,8 +3150,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
         if (rp) memcpy(rp, "return float4(1,0,1,1)", 23);
     }
     ID3DBlob* pb = NULL; ID3DBlob* e = NULL;
-    HRESULT hr = D3DCompile(hlsl, strlen(hlsl), "guest_fp", NULL, NULL,
-                            "main", "ps_5_0", 0, 0, &pb, &e);
+    HRESULT hr = shc_compile(hlsl, "guest_fp", "ps_5_0", &pb, &e);
     if (FAILED(hr) || !pb) {
         static int _e2=0; if (PS3_LOG_FIRST(_e2, 16))
             printf("[FP] PS compile FAIL (fp=0x%08X): %s\n", fp_addr,
