@@ -1480,6 +1480,35 @@ static volatile u32 s_fifo_back_jumps = 0;
  * what the drain's own overrun recycle looks for; firing that under the
  * callback teleports get to begin and drops the tail the callback is waiting on. */
 static volatile int s_fifo_recycle_waiting = 0;
+/* Dia 75s2 (o "prisma" do menu, boots 279/280): a VOLTA DO RING num protocolo
+ * so'. O BLUS31004 escreve no ring ate' uma volta inteira (768 KB) a frente
+ * do walker; nos dois pontos em que ele recomeca a escrever em begin (o
+ * callback de buffer cheio e o wrap do flip) a cauda ainda nao consumida
+ * era sobrescrita -- o walker lia comandos pela metade, dava "malformed
+ * command" e rebobinava ao ponto de restore, REEXECUTANDO frames inteiros
+ * (draws dobrados, dupla exposicao). Agora: a volta escreve o JUMP, publica
+ * put ATE' o JUMP e espera o walker chegar nele; o walker pousa em begin e
+ * devolve put=get=begin. Nada e' relido e nada e' sobrescrito antes do
+ * consumo. s_fifo_wrap_jmp e' a palavra JUMP da volta em curso; done conta
+ * as voltas que o walker concluiu; parked fica 1 do pouso ate' a volta
+ * terminar. */
+static volatile u32 s_fifo_wrap_jmp = 0xFFFFFFFFu;
+static volatile u32 s_fifo_wrap_begin = 0;
+static volatile u32 s_fifo_wrap_done = 0;
+static volatile u32 s_fifo_wrap_parked = 0;
+static volatile int  s_fifo_wrap_abort = 0;   /* a espera desistiu: o walker volta a begin */
+static volatile LONG  s_fifo_wrap_busy = 0;   /* so' uma volta por vez */
+static int s_recdbg_wrap(void);              /* GCM_RECDBG tambem rastreia a volta */
+/* Presente so' com frame COMPLETO: s_last_flip_end e' o getoff logo depois
+ * do ultimo marker alcancado; uma passagem que cruzou marker e acabou em
+ * outra posicao (put no meio de um frame, budget, pouso da volta) nao tem
+ * frame inteiro para mostrar e o pedido de present e' cancelado. Antes o
+ * pedido ficava e o frame pela metade ia para a tela (fundo preto so' com o
+ * personagem). O bit 1 e' do walker; o 0 e' do flip direto/watchdog. */
+#define GCM_FLIP_PEND_MARKER 2
+static u32 s_last_flip_end = 0xFFFFFFFFu;
+static int s_pass_hit_flip = 0;        /* esta passagem cruzou um marker */
+static int s_wrap_flip = 0;            /* o marker terminou logo antes do JUMP da volta */
 
 /* Bytes the walker is behind the writer. Linear while put >= get. Once the
  * title's ring wraps, put sits BEHIND get and the backlog is the rest of the
@@ -2396,6 +2425,12 @@ static void gcm_ref_publish_one(void)
  * poll-path below. TryAcquire on the poll path avoids re-entrancy (the walker
  * itself performs guest reads) and never blocks a spinning game thread. */
 static SRWLOCK s_gcm_fifo_lock = SRWLOCK_INIT;
+/* Dia 75q2: batimentos para o rastro do recycle. g_fc_iter e' incrementado a
+ * cada iteracao do laco do frame_clock (game/main.cpp); g_gcm_drain_calls a
+ * cada chamada do walker. O delta entre [REC>] e [REC<] diz se o apresentador
+ * rodou durante a espera do recycle. */
+volatile long long g_fc_iter = 0;
+volatile long long g_gcm_drain_calls = 0;
 static void gcm_rsx_process_fifo_unlocked(void);
 
 /* Kick event: a game thread whose fence wait finds the queue DRY signals the
@@ -2620,6 +2655,7 @@ volatile unsigned long g_gcm_drain_tid;
 
 void cellGcm_rsx_process_fifo(void)
 {
+    InterlockedIncrement64(&g_gcm_drain_calls);
     wprof_note_walker();
     g_gcm_drain_tid = GetCurrentThreadId();
     const uint64_t ft_t0 = PS3_FT_ON() ? ps3_ft_now() : 0;
@@ -2978,6 +3014,19 @@ static void gcm_rsx_process_fifo_unlocked(void)
      * then runs off the end of the previous frame's bytes until it meets a
      * word that is not a command, and parks there forever. */
     atomic_thread_fence(memory_order_acquire);
+    s_pass_hit_flip = 0;
+    s_wrap_flip = 0;
+    /* Dia 75s2: a volta do ring desistiu de esperar (walker sem progresso por
+     * GCM_WRAP_STALL_MS) -- o walker volta a begin sem ler nada. Os comandos
+     * da cauda nao consumida se perdem, como na SDK quando a GPU trava, mas
+     * nada e' relido nem lido pela metade. */
+    if (s_fifo_wrap_abort) {
+        s_fifo_wrap_abort = 0;
+        s_fifo_getoff = s_fifo_wrap_begin;
+        s_fifo_calloff = 0;
+        s_fifo_wrap_parked = 0;
+        if (s_recdbg_wrap()) fprintf(stderr, "[WRAP] desistiu: get forcado para %08X%c", s_fifo_wrap_begin, 10);
+    }
 
     /* GCM_CTXDBG=1: which context the title is actually driving. Ours is written
      * once at init; if the title repoints gCellGcmCurrentContext at a buffer of
@@ -3236,7 +3285,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
                 /* Queued by _cellGcmSetFlipCommand, which already did the
                  * guest-visible half of the request. */
                 gcm_set_current_display_buffer(w & 7u);
-                s_flip_pending = 1;
+                s_flip_pending = GCM_FLIP_PEND_MARKER;
+                s_pass_hit_flip = 1;
+                s_last_flip_end = s_fifo_getoff;
                 /* F1a (dia 29): o bump de s_flip_request_count saiu DAQUI —
                  * agora acontece na ENTRADA (gcm_flip_into_fifo), senão cada
                  * flip contaria 2x. Este ramo continua marcando o flip como
@@ -3270,7 +3321,13 @@ static void gcm_rsx_process_fifo_unlocked(void)
              * 3 MB ring at boot, wraps, and a walker stopping at every flip
              * then crawled ~1 KB a tick while the title wrote over the
              * commands ahead of it. */
-            if (gcm_fifo_backlog(put, s_fifo_getoff) < GCM_FIFO_CATCHUP_BYTES)
+            /* Dia 75s2: durante uma volta do ring a passagem NAO para nos
+             * markers intermediarios -- a cauda inteira tem de sair numa
+             * passagem so' (cada parada custaria um present, ~16 ms, com o
+             * jogo preso no callback). Excecao: o marker que termina logo
+             * antes do JUMP da volta e' um frame completo que vale mostrar. */
+            s_wrap_flip = (s_fifo_recycle_waiting && s_fifo_getoff == s_fifo_wrap_jmp);
+            if (!s_fifo_recycle_waiting && gcm_fifo_backlog(put, s_fifo_getoff) < GCM_FIFO_CATCHUP_BYTES)
                 { why = "flip"; break; }
             continue;
         }
@@ -3326,6 +3383,28 @@ static void gcm_rsx_process_fifo_unlocked(void)
                   }
                   why = "parked";
                   s_park_pass = 1;
+                  break;
+              }
+              /* Dia 75s2: o JUMP que a volta do ring escreveu. Ate' esta
+               * palavra o walker consumiu a cauda inteira; agora POUSA em
+               * begin e devolve put=get=begin -- nada alem dela e' valido,
+               * o jogo reescreve a partir de begin quando a volta termina.
+               * (Seguir drenando dali reexecutava os comandos ja' lidos.) O
+               * flag e a palavra sao publicados antes do put, e o walker so'
+               * chega aqui com put alem do JUMP: a leitura e' fiada. */
+              if (s_fifo_recycle_waiting && s_fifo_getoff == s_fifo_wrap_jmp && tgt == s_fifo_wrap_begin) {
+                  s_fifo_getoff = tgt;
+                  s_fifo_calloff = 0;
+                  s_fifo_back_jumps++;
+                  if (s_wrap_flip) { s_last_flip_end = tgt; s_wrap_flip = 0; }   /* frame completo: present */
+                  s_fifo_wrap_parked = 1;
+                  atomic_thread_fence(memory_order_release);
+                  vm_write32(GCM_CONTROL_GUEST_ADDR + 0, tgt);
+                  vm_write32(GCM_CONTROL_GUEST_ADDR + 4, tgt);
+                  why = "wrap-park";
+                  /* So' agora a volta pode terminar: put=get=begin ja' estao
+                   * publicados e nenhuma passagem le dados velhos dali. */
+                  InterlockedIncrement((volatile LONG*)&s_fifo_wrap_done);
                   break;
               }
               if (tgt < s_fifo_getoff) s_fifo_back_jumps++;
@@ -3705,6 +3784,13 @@ static void gcm_rsx_process_fifo_unlocked(void)
           }
       } else burned = 0; }
 
+    /* Dia 75s2: pedido de present so' vale com frame COMPLETO. A passagem
+     * cruzou um marker e parou em outra posicao (put no meio de um frame,
+     * budget, pouso da volta): cancela o pedido -- era assim que um frame
+     * pela metade ia para a tela. */
+    if (s_pass_hit_flip && s_fifo_getoff != s_last_flip_end)
+        InterlockedAnd((volatile LONG*)&s_flip_pending, ~(LONG)GCM_FLIP_PEND_MARKER);
+
     /* A drain stopped on a semaphore acquire (GCM_SEMA_ACQUIRE) holds `get`
      * on purpose: that is the wait, not a stuck walker, and the acquire's own
      * bound (GCM_SEMA_ACQUIRE_MS) is what ends it. So is a self-JUMP park,
@@ -3731,8 +3817,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
     if (s_draindbg) {
         static int n2 = 0;
         if (n2++ % s_drain_every == 0)
-            fprintf(stderr, "[DRAINEND] %s: %08X -> %08X (%u bytes), put=%08X\n",
-                    why, start_off, s_fifo_getoff, s_fifo_getoff - start_off, put);
+            fprintf(stderr, "[DRAINEND] %s: %08X -> %08X (%u bytes), put=%08X t=%llu\n",
+                    why, start_off, s_fifo_getoff, s_fifo_getoff - start_off, put, ps3_ms_now());
     }
     /* Recycle the TITLE'S OWN command buffer when its callback will not.
      *
@@ -3911,6 +3997,119 @@ static int gcm_ctx_room(u32 ctx, u32 bytes)
     return vm_read32(ctx + 0x8) + bytes + GCM_RECYCLE_SLACK <= vm_read32(ctx + 0x4);
 }
 
+/* GCM_RECDBG=1 also traces the ring wrap (read once). */
+static int s_recdbg_wrap(void)
+{
+    static int on = -1;
+    if (on < 0) on = getenv("GCM_RECDBG") ? 1 : 0;
+    return on;
+}
+
+/* A volta do ring (dia 75s2) -- corpo comum ao callback de buffer cheio e ao
+ * wrap do flip, o protocolo que o "prisma" do menu mostrou faltar:
+ *
+ *   1. marca a volta e escreve o JUMP -> begin em jmp_ea;
+ *   2. publica put ATE' esse JUMP (io_jmp + 4) e acorda o walker;
+ *   3. espera o walker chegar nele. Ele consome a cauda inteira numa
+ *      passagem so' e POUSA em begin, devolvendo put=get=begin (ramo
+ *      "wrap-park" do walker);
+ *   4. devolve put=begin e desmarca. O jogo so' entao reescreve em begin.
+ *
+ * O que estava errado antes: put voltava a begin com a cauda por consumir.
+ * O walker, no meio do ring, lia dali em frente comandos antigos que o jogo
+ * ja' estava sobrescrevendo -- "malformed command", rebobinada ao ponto de
+ * restore e frame inteiro reexecutado (draws dobrados, dupla exposicao).
+ *
+ * Retorna 1 com a cauda consumida. 0 se o walker ficou GCM_WRAP_STALL_MS sem
+ * andar: a cauda se perde (como na SDK com a GPU presa), mas o walker e'
+ * devolvido a begin sem ler nada. Roda na thread do jogo; o walker continua
+ * na thread de present -- chama'-lo daqui matava o processo. */
+#define GCM_WRAP_STALL_MS 2000ull
+static int gcm_ring_wrap(u32 ctx_ea, u32 jmp_ea, const char* tag)
+{
+    const u32 begin = vm_read32(ctx_ea + 0x0);
+    const u32 io_begin = gcm_ea2io(begin), io_jmp = gcm_ea2io(jmp_ea);
+    if (io_begin == 0xFFFFFFFFu || io_jmp == 0xFFFFFFFFu) return 0;
+    /* So' uma volta por vez: o callback e o wrap do flip podem vir de threads
+     * diferentes do jogo e mexem no mesmo estado. */
+    while (InterlockedCompareExchange(&s_fifo_wrap_busy, 1, 0) != 0) SwitchToThread();
+    const unsigned long long t0 = ps3_ms_now();
+    const u32 done0 = s_fifo_wrap_done;
+    if (s_recdbg_wrap())
+        fprintf(stderr, "[REC>] tag=%s tid=%lu begin=%08X jmp=%08X put=%08X get=%08X getoff=%08X "
+                "flips q/r=%u/%u fc_iter=%lld drain=%lld t=%llu\n",
+                tag, GetCurrentThreadId(), begin, io_jmp,
+                vm_read32(GCM_CONTROL_GUEST_ADDR + 0),
+                vm_read32(GCM_CONTROL_GUEST_ADDR + 4), s_fifo_getoff,
+                s_fifo_flips_queued, s_fifo_flips_reached, g_fc_iter, g_gcm_drain_calls, t0);
+
+    s_fifo_wrap_parked = 0;
+    s_fifo_wrap_begin = io_begin;
+    s_fifo_wrap_jmp = io_jmp;
+    atomic_thread_fence(memory_order_release);
+    s_fifo_recycle_waiting = 1;
+    vm_write32(jmp_ea, 0x20000000u | io_begin);            /* JUMP begin */
+    /* O JUMP tem de estar na memoria do convidado antes de `put` deixa'-lo
+     * alcancavel: a ordem das duas escritas nao e' garantida na arm64. */
+    atomic_thread_fence(memory_order_release);
+    vm_write32(GCM_CONTROL_GUEST_ADDR + 0, io_jmp + 4);
+    gcm_walker_wake();
+
+    /* Espera com limite de PROGRESSO (nao de tempo total): um ring de 3 MB
+     * cheio de frames miudos (God of War HD) e' legitimo e demora; parado
+     * sem andar e' walker morto. Os primeiros giros so' cedem a vez (o
+     * walker acorda pelo kick e leva ~1 ms); depois Sleep(1). */
+    int ok = 0, spins = 0;
+    u32 last_get = s_fifo_getoff;
+    u32 last_done = s_fifo_wrap_done;
+    unsigned long long t_prog = ps3_ms_now();
+    for (;;) {
+        if (s_fifo_wrap_done != done0) { ok = 1; break; }
+        if (spins < 4000) SwitchToThread(); else Sleep(1);
+        spins++;
+        if ((spins & 63u) == 0 || spins >= 4000) {
+            const unsigned long long now = ps3_ms_now();
+            if (s_fifo_getoff != last_get || s_fifo_wrap_done != last_done) {
+                last_get = s_fifo_getoff; last_done = s_fifo_wrap_done; t_prog = now;
+            } else if (now - t_prog >= GCM_WRAP_STALL_MS) {
+                break;
+            }
+        }
+    }
+    if (!ok) {
+        /* Sem progresso: nao deixar put a frente de get sobre dados velhos.
+         * O walker aplica o retorno a begin no inicio da proxima passagem --
+         * mecher em get aqui, sem o lock dele, disputaria com a passagem. */
+        s_fifo_wrap_abort = 1;
+        static int warned = 0;
+        if (PS3_LOG_FIRST(warned, 8))
+            fprintf(stderr, "[cellGcmSys] fifo recycle (%s): walker parado %llu ms "
+                    "(jmp=%08X getoff=%08X put=%08X) -- cauda perdida%c",
+                    tag, ps3_ms_now() - t_prog, io_jmp, s_fifo_getoff,
+                    vm_read32(GCM_CONTROL_GUEST_ADDR + 0), 10);
+    }
+    vm_write32(GCM_CONTROL_GUEST_ADDR + 0, io_begin);     /* put = begin */
+    if (s_recdbg_wrap())
+        fprintf(stderr, "[REC<] tag=%s ok=%d %llu ms getoff=%08X put=%08X get=%08X "
+                "flips q/r=%u/%u fc_iter=%lld drain=%lld t=%llu\n",
+                tag, ok, ps3_ms_now() - t0, s_fifo_getoff,
+                vm_read32(GCM_CONTROL_GUEST_ADDR + 0),
+                vm_read32(GCM_CONTROL_GUEST_ADDR + 4),
+                s_fifo_flips_queued, s_fifo_flips_reached, g_fc_iter, g_gcm_drain_calls,
+                ps3_ms_now());
+    return ok;
+}
+
+/* Fim da volta: o chamador so' desmarca DEPOIS de devolver `current` a begin.
+ * Ate' la' o contexto ainda le' current == end, que e' o que a reciclagem
+ * propria do drain procura no fim de cada passagem. */
+static void gcm_ring_wrap_end(void)
+{
+    s_fifo_recycle_waiting = 0;
+    s_fifo_wrap_parked = 0;
+    InterlockedExchange(&s_fifo_wrap_busy, 0);
+}
+
 void cellGcm_fifo_recycle(u32 ctx_ea)
 {
     if (!ctx_ea) return;
@@ -3922,74 +4121,13 @@ void cellGcm_fifo_recycle(u32 ctx_ea)
     if (getenv("CELLMARK_BLINKDBG"))
         printf("[RECYCLE] ring wrap: current=0x%08X -> begin=0x%08X\n", current, begin);
 
-    static int s_recdbg = -1;
-    if (s_recdbg < 0) s_recdbg = getenv("GCM_RECDBG") ? 1 : 0;
-    if (s_recdbg)
-        fprintf(stderr, "[REC>] tid=%lu begin=%08X cur=%08X put=%08X get=%08X drained=%08X\n",
-                GetCurrentThreadId(), begin, current,
-                vm_read32(GCM_CONTROL_GUEST_ADDR + 0),
-                vm_read32(GCM_CONTROL_GUEST_ADDR + 4),
-                g_gcm_fifo_drained_ea);
-
     /* Do what the SDK's default command-buffer-full callback does: append a
-     * JUMP-to-begin at the write head and move `put` to begin. The FIFO walker
-     * consumes the tail, follows the jump, and idles at begin; then it's safe
-     * for the guest to write from begin (that region was consumed long ago). */
-    u32 io_begin = gcm_ea2io(begin);
-    const u32 back_jumps0 = s_fifo_back_jumps;
-    if (io_begin != 0xFFFFFFFFu) {
-        vm_write32(current, 0x20000000u | io_begin);            /* JUMP begin  */
-        /* The jump has to be in guest memory before `put` moves behind the
-         * walker's `get`. Program order is not enough on arm64: the walker
-         * may observe the new `put`, find `get` != `put`, and read the old
-         * word at `current` before the jump lands there. */
-        atomic_thread_fence(memory_order_release);
-        vm_write32(GCM_CONTROL_GUEST_ADDR + 0, io_begin);        /* put = begin */
-    }
-
-    /* Wait (bounded ~2s) for the walker to consume the tail + take the jump so
-     * no commands are lost; a stalled ticker degrades to dropped commands.
-     * "Took the jump" is a backward JUMP counted after the one written above.
-     * Comparing the drained EA with begin let the wait through at once when
-     * the walker had not moved yet (drained starts at begin), and the title
-     * then overwrote megabytes of commands the RSX had never read. */
-    /* The bound is on the walker making no progress, not on the total wait: a
-     * title that fills a 3 MB ring with hundreds of tiny frames at boot (God of
-     * War HD) leaves a backlog the draw engine needs tens of seconds to execute,
-     * and giving up after 2 s handed the title megabytes of commands to write
-     * over. A walker that has stopped moving still ends the wait after 2 s, and
-     * 60 s caps the whole thing. */
-    int spins = 0, idle = 0;
-    u32 last_get = s_fifo_getoff;
-    s_fifo_recycle_waiting = 1;
-    while (io_begin != 0xFFFFFFFFu && s_fifo_back_jumps == back_jumps0 &&
-           idle < 2000 && spins < 60000) {
-        Sleep(1); spins++;
-        if (s_fifo_getoff != last_get) { last_get = s_fifo_getoff; idle = 0; }
-        else idle++;
-        if (s_recdbg && spins % 1000 == 0)
-            fprintf(stderr, "[REC~] %d ms: walker get=%08X put=%08X back_jumps=%u\n",
-                    spins, s_fifo_getoff, vm_read32(GCM_CONTROL_GUEST_ADDR + 0),
-                    s_fifo_back_jumps);
-    }
-    if (s_fifo_back_jumps == back_jumps0 && io_begin != 0xFFFFFFFFu) {
-        static int warned = 0;
-        if (PS3_LOG_FIRST(warned, 4))
-            printf("[cellGcmSys] fifo recycle: drain stalled (drained=0x%08X begin=0x%08X, %d ms)\n",
-                   g_gcm_fifo_drained_ea, begin, spins);
-    }
-
+     * JUMP-to-begin at the write head, let the FIFO walker consume the tail
+     * and take the jump, and only then let the guest write from begin. */
+    gcm_ring_wrap(ctx_ea, current, "callback");
     vm_write32(ctx_ea + 0x8, begin);                    /* recycle ring to base */
-    s_fifo_recycle_waiting = 0;                          /* current no longer reads end */
-
-    if (s_recdbg)
-        fprintf(stderr, "[REC<] tid=%lu cur-now=%08X put=%08X get=%08X drained=%08X spins=%d\n",
-                GetCurrentThreadId(), vm_read32(ctx_ea + 0x8),
-                vm_read32(GCM_CONTROL_GUEST_ADDR + 0),
-                vm_read32(GCM_CONTROL_GUEST_ADDR + 4),
-                g_gcm_fifo_drained_ea, spins);
+    gcm_ring_wrap_end();
 }
-
 /* A host that brings its backend up on another thread -- a frame clock that
  * opens the window while the title boots -- can register the draw engine after
  * the title has already called cellGcmSetDisplayBuffer. The engine then knows
@@ -4234,8 +4372,13 @@ static int gcm_flip_into_fifo(u32 ctx, u32 bufferId)
     const int runtime_ring = cb_opd && vm_read32(cb_opd) == GCM_FIFO_CALLBACK_SENTINEL_EA;
     if (runtime_ring && !s_seg_size && end - (cur + 4) < GCM_FLIP_WRAP_BYTES && io_begin != 0xFFFFFFFFu &&
         s_fifo_getoff >= io_begin + GCM_RECYCLE_MARGIN) {
-        vm_write32(cur + 4, 0x20000000u | io_begin);   /* JUMP -> begin */
+        /* Dia 75s2: o JUMP fecha a cauda e a volta ESPERA o walker
+         * consume'-la (gcm_ring_wrap). Antes o jogo seguia escrevendo em
+         * begin na hora e o walker, uma volta atras, lia comandos que o jogo
+         * ja' estava reescrevendo. */
+        gcm_ring_wrap(ctx, cur + 4, "flip");
         vm_write32(ctx + 8, begin);
+        gcm_ring_wrap_end();
         return 1;
     }
     vm_write32(ctx + 8, cur + 4);
@@ -4354,6 +4497,16 @@ void cellGcmSetUserHandler(CellGcmUserHandler handler)
 u64 cellGcmGetLastFlipTime(void)
 {
     return s_last_flip_time;
+}
+
+/* DIA 75u3 [AHOLD]: instante do ultimo flip concluido, em ms do relogio de
+ * sistema (o mesmo de ps3_system_time_us); 0 = ainda nao flipou. O cellAudio
+ * usa para nao avancar o relogio de cena enquanto a tela esta presa
+ * (PS3_AUDIO_FLIP_HOLD, default desligado). */
+unsigned long long cellGcmLastFlipMs(void);
+unsigned long long cellGcmLastFlipMs(void)
+{
+    return s_last_flip_time / 1000ull;
 }
 
 /* ---------------------------------------------------------------------------

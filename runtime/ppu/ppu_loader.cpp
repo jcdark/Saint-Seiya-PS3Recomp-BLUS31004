@@ -35,6 +35,7 @@
 #include "ppu_tls.h"   /* PPU_THREAD_LOCAL, without a second ppu_context */
 #define PPU_NO_INLINE_LOADS   /* this file defines the out-of-line accessors */
 #include "ppu_recomp.h"
+#include "ppu_loopwatch.h"   /* DIA 58: g_loopwatch (observacao do laco) */
 #include "../spu/spu_coh_bitmap.h"   /* spu_coh_line_reserved, for the stores */
 #include "ps3emu/ps3_ftrace.h"   /* PS3_FTRACE timeline */
 #include "ps3emu/milestone.h"   /* ps3_ms / ps3_msf -- boot milestone log */     /* ppu_context, func decls, ppu_recomp_register */
@@ -1315,6 +1316,73 @@ static volatile uint32_t  s_guard_ea   = 0;   /* guest ea being watched */
  * block-scope plain declaration would mangle as C++ and fail to link. */
 extern "C" void ppu_guest_callstack(const char* tag);
 
+/* ---- DIA 71 ([F71G]; doc: ferramentas/patch_dia71.md): page-guard com AGENDA.
+ * Ate' o dia 70 o guard so' armava no carregamento (PPU_GUARD_EA) e ficava
+ * armado o boot inteiro, uma linha por escrita e sem teto. Agora, com
+ * PPU_GUARD_SCHED="ini:s,ini:s" (segundos desde o carregamento), a pagina so'
+ * fica READONLY dentro das janelas: fora delas o custo e' zero. Dentro de uma
+ * janela cada escrita e' atribuida ao ESCRITOR pelo frame mais interno da
+ * cadeia do host que caia numa funcao liftada -- serve para store escalar
+ * (RIP em vm_write32), store vetorial e memcpy/HLE (RIP no proprio lifted ou
+ * na HLE). O primeiro escritor de cada site distinto ganha a cadeia completa
+ * ([F71G] NOVO-ESCRITOR + [GCS:F71G]); as linhas WRITE tem teto
+ * (PPU_GUARD_LINES, 1500) e segue um resumo por escritor a cada 10 s.
+ * PPU_GUARD_WRITERS (24) = quantos sites distintos ganham detalhe por janela;
+ * PPU_GUARD_MAXFAULT (120000) = desarma se a janela passar de tantas falhas;
+ * PPU_GUARD_NOWWIN (130) = segundos de armamento pelo gatilho ppu_guard_now
+ * (chamado pelo remendo free-skip do p002 = inicio da transicao do titulo).
+ * ppu_guard_epoch() devolve o numero da janela corrente (0 = desarmado): os
+ * instrumentos do lift so' olham dentro dela. */
+static int                s_f71_on = 0;          /* modo agenda ligado */
+static int                s_f71_arming = 0;      /* 1 = este armamento vem da agenda */
+static volatile LONG      s_f71_off = 1;         /* 1 = desarmado (pagina RW) */
+static volatile ULONGLONG s_f71_off_at = 0;      /* GetTickCount64 em que desarma */
+static volatile LONG      s_f71_nw = 0, s_f71_nl = 0, s_f71_nwr = 0, s_f71_nothers = 0;
+static volatile unsigned  s_f71_epoch = 0;       /* numero da janela corrente */
+static long               s_f71_maxlines = 1500, s_f71_maxwr = 24, s_f71_maxfault = 120000;
+static long               s_f71_nowwin = 130;
+static uint32_t           s_f71_ea = 0;
+static ULONGLONG          s_f71_t0 = 0;          /* instante do carregamento */
+static uintptr_t          s_f71_wk[32]; static uint32_t s_f71_wf[32]; static LONG s_f71_wn[32];
+
+static void f71_reset(void)
+{
+    s_f71_nw = s_f71_nl = s_f71_nwr = s_f71_nothers = 0;
+    for (int i = 0; i < 32; i++) { s_f71_wk[i] = 0; s_f71_wf[i] = 0; s_f71_wn[i] = 0; }
+}
+
+/* Frame mais interno da cadeia do host que caia numa funcao liftada. */
+static uintptr_t f71_writer(uint32_t* gfn)
+{
+    void* bt[48]; unsigned short fr = RtlCaptureStackBackTrace(1, 47, bt, 0);
+    for (int i = 0; i < fr; i++) {
+        uint32_t g = ppu_prof_resolve_host(bt[i]);
+        if (g) { *gfn = g; return (uintptr_t)bt[i]; }
+    }
+    *gfn = 0; return 0;
+}
+
+static void f71_summary(const char* why)
+{
+    long c[32]; int idx[32]; int m = 0, n = s_f71_nwr < 32 ? (int)s_f71_nwr : 32;
+    for (int i = 0; i < n; i++) if (s_f71_wn[i] > 0) { c[m] = (long)s_f71_wn[i]; idx[m] = i; m++; }
+    for (int a = 0; a < m; a++) { int b = a;
+        for (int d = a + 1; d < m; d++) if (c[d] > c[b]) b = d;
+        long tc = c[a]; c[a] = c[b]; c[b] = tc; int ti = idx[a]; idx[a] = idx[b]; idx[b] = ti; }
+    fprintf(stderr, "[GUARD] resumo (%s): escritas=%ld linhas=%ld sites=%ld", why,
+            (long)s_f71_nw, (long)s_f71_nl, (long)s_f71_nwr);
+    for (int a = 0; a < m && a < 8; a++) fprintf(stderr, " func_%08X=%ld", s_f71_wf[idx[a]], c[a]);
+    if (s_f71_nothers) fprintf(stderr, " outros=%ld", (long)s_f71_nothers);
+    fprintf(stderr, "\n");
+}
+
+/* 1 = adia o armamento (ele passa a ser feito pela agenda). */
+static int f71_defer(uint32_t guest_ea)
+{
+    if (s_f71_on && !s_f71_arming) { s_f71_ea = guest_ea; return 1; }
+    return 0;
+}
+
 static uint32_t s_guard_pre = 0;
 static LONG WINAPI ppu_guard_veh(EXCEPTION_POINTERS* ep)
 {
@@ -1334,12 +1402,60 @@ static LONG WINAPI ppu_guard_veh(EXCEPTION_POINTERS* ep)
         uintptr_t tgt = (uintptr_t)ep->ExceptionRecord->ExceptionInformation[1];
         if (tgt >= s_guard_page && tgt < s_guard_page + 0x1000) {
             uint32_t guest = (uint32_t)(tgt - (uintptr_t)vm_base);
+            if (s_f71_on && s_f71_off) {   /* DIA 71 ([F71G]): fora da janela, deixa passar */
+                DWORD _o71; VirtualProtect((void*)s_guard_page, 0x1000, PAGE_READWRITE, &_o71);
+                return EXCEPTION_CONTINUE_EXECUTION; }
             char* mbase = (char*)GetModuleHandleA(NULL);
             { extern uint32_t ppu_prof_resolve_host(void*);
               uint32_t gfn = ppu_prof_resolve_host((void*)ep->ContextRecord->Rip);
-              fprintf(stderr, "[GUARD] WRITE guest=0x%08X from RIP rva=0x%llX guest-fn=0x%08X%s\n",
+              if (!s_f71_on) fprintf(stderr, "[GUARD] WRITE guest=0x%08X from RIP rva=0x%llX guest-fn=0x%08X%s\n",
                       guest, (unsigned long long)((char*)ep->ContextRecord->Rip - mbase), gfn,
-                      (guest == s_guard_ea) ? "  <<< watched addr!" : ""); }
+                      (guest == s_guard_ea) ? "  <<< watched addr!" : "");
+              /* DIA 71 ([F71G]): no modo agenda a linha carrega o ESCRITOR (frame
+               * mais interno em funcao liftada: cobre store escalar, cujo RIP cai
+               * em vm_write32, e store vetorial/memcpy, cujo RIP cai no lifted ou
+               * numa HLE). O 1o escritor de cada site distinto ganha detalhe. */
+              if (s_f71_on) {
+                  uint32_t _wfn = 0; uintptr_t _wk = f71_writer(&_wfn);
+                  long _nw = InterlockedIncrement(&s_f71_nw);
+                  long _idx = -1; int _novo = 0, _i;
+                  for (_i = 0; _i < 32 && _i < s_f71_nwr; _i++) if (s_f71_wk[_i] == _wk) { _idx = _i; break; }
+                  if (_idx < 0) {
+                      long _k = InterlockedIncrement(&s_f71_nwr) - 1;
+                      if (_k < 32) { s_f71_wn[_k] = 0; s_f71_wf[_k] = _wfn; s_f71_wk[_k] = _wk; _idx = _k; _novo = 1; }
+                      else InterlockedIncrement(&s_f71_nothers);
+                  }
+                  if (_idx >= 0) InterlockedIncrement(&s_f71_wn[_idx]);
+                  DWORD _tid = GetCurrentThreadId();
+                  if (s_f71_nl < s_f71_maxlines) {
+                      s_f71_nl++;
+                      fprintf(stderr, "[GUARD] WRITE guest=0x%08X rip-rva=0x%llX guest-fn=0x%08X writer=func_%08X site-rva=0x%llX tid=%lu%s\n",
+                              guest, (unsigned long long)((char*)ep->ContextRecord->Rip - mbase), gfn, _wfn,
+                              (unsigned long long)((char*)_wk - mbase), (unsigned long)_tid,
+                              (guest == s_guard_ea) ? "  <<< watched addr!" : "");
+                  } else if (s_f71_nl == s_f71_maxlines) {
+                      s_f71_nl++;
+                      fprintf(stderr, "[GUARD] --- teto de linhas (PPU_GUARD_LINES=%ld) atingido: segue so' resumo ---\n", s_f71_maxlines);
+                  }
+                  if (_novo && _idx < s_f71_maxwr) {
+                      fprintf(stderr, "[F71G] NOVO-ESCRITOR #%ld guest=0x%08X writer=func_%08X site-rva=0x%llX rip-rva=0x%llX tid=%lu",
+                              _idx + 1, guest, _wfn, (unsigned long long)((char*)_wk - mbase),
+                              (unsigned long long)((char*)ep->ContextRecord->Rip - mbase), (unsigned long)_tid);
+                      if (g_active_ctx)
+                          fprintf(stderr, " r3=%08X r4=%08X r5=%08X r6=%08X r30=%08X r31=%08X lr=%08X",
+                                  (uint32_t)g_active_ctx->gpr[3], (uint32_t)g_active_ctx->gpr[4],
+                                  (uint32_t)g_active_ctx->gpr[5], (uint32_t)g_active_ctx->gpr[6],
+                                  (uint32_t)g_active_ctx->gpr[30], (uint32_t)g_active_ctx->gpr[31],
+                                  (uint32_t)g_active_ctx->lr);
+                      fputc('\n', stderr);
+                      ppu_guest_callstack("F71G");
+                  }
+                  if (_nw == s_f71_maxfault) {
+                      s_f71_off_at = GetTickCount64();
+                      fprintf(stderr, "[F71G] teto de falhas (PPU_GUARD_MAXFAULT=%ld) atingido: a janela fecha\n", s_f71_maxfault);
+                  }
+                  fflush(stderr);
+              } }
             /* On the watched word specifically, dump the guest call stack: with a
              * memset-style clear the writer is always the same memcpy body, and
              * the only useful question is WHO called it. */
@@ -1415,7 +1531,7 @@ static LONG WINAPI ppu_guard_veh(EXCEPTION_POINTERS* ep)
                   ppu_guest_callstack("guard-zeroed");
               }
           } }
-        DWORD old; VirtualProtect((void*)s_guard_page, 0x1000, PAGE_READONLY, &old);
+        if (!s_f71_on || !s_f71_off) { DWORD old; VirtualProtect((void*)s_guard_page, 0x1000, PAGE_READONLY, &old); }   /* DIA 71 ([F71G]): desarmado, nao re-protege */
         ep->ContextRecord->EFlags &= ~0x100u;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
@@ -1428,6 +1544,7 @@ extern "C" void ppu_guard_page(uint32_t guest_ea)
      * meaningfully sets, e.g. to measure how far a block clear actually runs. */
 
     if (!vm_base || s_guard_page) return;
+    if (f71_defer(guest_ea)) return;   /* DIA 71 ([F71G]): com agenda o armamento nao e' imediato */
     s_guard_ea   = guest_ea;
     s_guard_page = ((uintptr_t)vm_base + guest_ea) & ~(uintptr_t)0xFFF;
     AddVectoredExceptionHandler(1, ppu_guard_veh);   /* runs before vm_commit_veh */
@@ -1446,8 +1563,108 @@ extern "C" void ppu_guard_page(uint32_t guest_ea)
     fprintf(stderr, "[GUARD] armed on guest 0x%08X (host page %p)\n", guest_ea, (void*)s_guard_page);
     fflush(stderr);
 }
+
+/* ---- DIA 71 ([F71G]): armamento por agenda e por gatilho. ---- */
+static long f71_envl(const char* name, long dflt)
+{
+    const char* e = getenv(name); long v = e ? atol(e) : 0; return v > 0 ? v : dflt;
+}
+
+/* Arma (ou estende a janela corrente) por win_s segundos. */
+static void f71_arm(const char* why, long win_s)
+{
+    ULONGLONG now = GetTickCount64();
+    ULONGLONG at = now + (ULONGLONG)win_s * 1000u;
+    if (at > s_f71_off_at) s_f71_off_at = at;
+    if (s_f71_off) {
+        s_f71_off = 0; f71_reset();
+        s_f71_epoch++; if (!s_f71_epoch) s_f71_epoch = 1;
+        DWORD old; VirtualProtect((void*)s_guard_page, 0x1000, PAGE_READONLY, &old);
+        fprintf(stderr, "[F71G] armado (%s) t=%.1fs guest=0x%08X pagina=guest+0x%08X janela=%lds\n", why,
+                (double)(now - s_f71_t0) / 1000.0, s_f71_ea,
+                (uint32_t)(s_guard_page - (uintptr_t)vm_base), win_s);
+    } else {
+        fprintf(stderr, "[F71G] (%s) ja' armado; janela %u vai ate' +%lds\n", why, (unsigned)s_f71_epoch, win_s);
+    }
+    fflush(stderr);
+}
+
+static void f71_disarm(const char* why)
+{
+    DWORD old; VirtualProtect((void*)s_guard_page, 0x1000, PAGE_READWRITE, &old);
+    s_f71_off = 1;
+    fprintf(stderr, "[F71G] desarmado (%s) t=%.1fs\n", why, (double)(GetTickCount64() - s_f71_t0) / 1000.0);
+    f71_summary(why);
+    fflush(stderr);
+}
+
+/* Janela corrente (1, 2, ...); 0 = desarmado. Os instrumentos do lift so'
+ * olham dentro dela (resetam o estado a cada janela nova). */
+extern "C" unsigned ppu_guard_epoch(void)
+{
+    return s_f71_off ? 0u : (unsigned)s_f71_epoch;
+}
+
+/* Gatilho do lift (remendo free-skip do p002): arma na hora por
+ * PPU_GUARD_NOWWIN segundos. No-op sem agenda configurada. */
+extern "C" void ppu_guard_now(void)
+{
+    if (!s_f71_on || !s_f71_ea) return;
+    if (!s_guard_page) { s_f71_arming = 1; ppu_guard_page(s_f71_ea); s_f71_arming = 0; }
+    if (!s_guard_page) return;
+    f71_arm("gatilho free-skip", s_f71_nowwin);
+}
+
+static DWORD WINAPI f71_thread(LPVOID)
+{
+    long sched[16][2]; int ns = 0;
+    { const char* e = getenv("PPU_GUARD_SCHED");
+      if (e) { const char* p = e;
+        while (*p && ns < 16) {
+            char* q = 0; long a = strtol(p, &q, 10); long b = 0;
+            if (q && *q == ':') b = strtol(q + 1, &q, 10);
+            if (q == p || a <= 0 || b <= 0) break;
+            sched[ns][0] = a; sched[ns][1] = b; ns++;
+            if (*q == ',') p = q + 1; else break; } } }
+    int k = 0; ULONGLONG lastsum = GetTickCount64();
+    for (;;) {
+        ULONGLONG now = GetTickCount64(); ULONGLONG t = now - s_f71_t0;
+        while (k < ns && t >= (ULONGLONG)sched[k][0] * 1000u) {
+            if (!s_guard_page) { s_f71_arming = 1; ppu_guard_page(s_f71_ea); s_f71_arming = 0; }
+            if (s_guard_page) f71_arm("janela da agenda", sched[k][1]);
+            k++;
+        }
+        if (!s_f71_off && s_f71_off_at && (LONGLONG)(s_f71_off_at - now) <= 0) f71_disarm("fim da janela");
+        if (!s_f71_off && now - lastsum >= 10000u) { lastsum = now; f71_summary("10s"); fflush(stderr); }
+        Sleep(200);
+    }
+    return 0;
+}
+
+/* Le a configuracao e sobe a thread da agenda. Chamado no carregamento, ANTES
+ * do armamento por PPU_GUARD_EA (que com agenda deixa de ser imediato). */
+extern "C" void ppu_guard_schedule(void)
+{
+    if (s_f71_on) return;
+    const char* sc = getenv("PPU_GUARD_SCHED"); const char* ea = getenv("PPU_GUARD_EA");
+    if (!sc || !*sc || !ea || !*ea) return;
+    s_f71_ea       = (uint32_t)strtoul(ea, 0, 16);
+    s_f71_maxlines = f71_envl("PPU_GUARD_LINES", 1500);
+    s_f71_maxwr    = f71_envl("PPU_GUARD_WRITERS", 24);
+    s_f71_maxfault = f71_envl("PPU_GUARD_MAXFAULT", 120000);
+    s_f71_nowwin   = f71_envl("PPU_GUARD_NOWWIN", 130);
+    s_f71_t0 = GetTickCount64();
+    s_f71_on = 1; s_f71_off = 1;
+    HANDLE h = CreateThread(NULL, 0, f71_thread, 0, 0, NULL);
+    if (h) CloseHandle(h);
+    fprintf(stderr, "[F71G] agenda \"%s\" sobre guest 0x%08X (custo zero fora das janelas)\n", sc, s_f71_ea);
+    fflush(stderr);
+}
 #else
 extern "C" void ppu_guard_page(uint32_t guest_ea) { (void)guest_ea; }
+extern "C" void ppu_guard_now(void) {}
+extern "C" void ppu_guard_schedule(void) {}
+extern "C" unsigned ppu_guard_epoch(void) { return 0; }
 #endif
 
 /* Guest address-space size (host sets this); 0 = unchecked. Bounds-checking
@@ -1556,6 +1773,7 @@ static uint32_t g_null_sweep_last = 0;
 static unsigned g_null_sweep_tid = 0;
 static int vm_null_store_report(uint32_t a, uint32_t v, int width, void* ra)
 {
+    if (g_lw_on > 0) g_loopwatch.n_nullwrite++;   /* DIA 58 */
     static int en = -1;
     if (en < 0) { const char* e = getenv("PS3_NULL_WRITE");
                   /* PS3_NULL_WRITE=2: drop silencioso -- a store cai fora e
@@ -1572,16 +1790,38 @@ static int vm_null_store_report(uint32_t a, uint32_t v, int width, void* ra)
       if (sweep) { g_null_sweep_hi = 1; g_null_sweep_last = a;
                    g_null_sweep_tid = g_active_ctx
                                     ? (unsigned)g_active_ctx->thread_id : 0u; } }
-    { static long n = 0;
+    { static long long n = 0;   /* DIA 59b: 64-bit -- long e 32-bit no Windows e
+                                 * o laco (46M null-writes/s) estourava 2^31 em
+                                 * ~46 s, i voltava a ser < 8 e o report global
+                                 * inundava o log a ~2,8 GB/s (boot 214: 152 GB). */
       enum { NW_MAX = 8 };
-      long i = n++;
+      long long i = n++;
       if (i < NW_MAX)
           fprintf(stderr, "[null-write] guest wrote%d 0x%X to 0x%08X (NULL+0x%X)"
                           " by guest-fn=0x%08X -- DROPPED\n",
                   width * 8, v, a, a, ppu_prof_resolve_host(ra));
       else if (i == NW_MAX)
           fprintf(stderr, "[null-write] further stores into the null page are"
-                          " dropped without a word\n");
+                          " dropped without a word (global 8; per-site continua)\n");
+      /* DIA 59: cap por SITE (ra,a) depois do global 8 -- revela o site do laco
+       * (func_003003F8, NULL+0/+4). O boot 213 usava PS3_NULL_WRITE=2 (drop
+       * silencioso, so o contador); o 214 usa =1 p/ imprimir. O cap por-site 4
+       * evita o flood (max 8 + 64*4 = 264 prints). Tabela direct-mapped 64,
+       * chave = ra HOST + offset; resolve guest-fn so ao reportar. */
+      if (i >= NW_MAX) {
+          static struct { void* ra; uint32_t a; uint32_t n; } w_sites[64];
+          unsigned h = (unsigned)(((uintptr_t)ra >> 4) ^ (a >> 2)) & 63u;
+          if (w_sites[h].ra != ra || w_sites[h].a != a) {
+              w_sites[h].ra = ra; w_sites[h].a = a; w_sites[h].n = 0;
+          }
+          uint32_t sn = w_sites[h].n++;
+          if (sn < 4) {
+              fprintf(stderr, "[null-write/site] guest wrote%d 0x%X to 0x%08X (NULL+0x%X)"
+                              " by guest-fn=0x%08X (site n=%u) -- DROPPED\n",
+                      width * 8, v, a, a, ppu_prof_resolve_host(ra), sn + 1);
+              fflush(stderr);
+          }
+      }
       /* and the guest call chain on the first one: the sampled guest-fn is a
        * memset/memcpy nine times out of ten, which says nothing about WHICH
        * buffer was null. The chain names the allocation that failed. */
@@ -1609,7 +1849,7 @@ static int vm_null_store_report(uint32_t a, uint32_t v, int width, void* ra)
             }
         }
         if (nprobes && (i == 0 || i == NW_MAX - 1) && vm_base) {
-            fprintf(stderr, "[null-write] probe[%ld]:", i);
+            fprintf(stderr, "[null-write] probe[%lld]:", i);
             for (int k = 0; k < nprobes; k++)
                 fprintf(stderr, " [%08X]=%08X", probes[k],
                         __builtin_bswap32(*(volatile uint32_t*)(vm_base + probes[k])));
@@ -1826,11 +2066,44 @@ static __attribute__((noinline)) void ppu_rwatch_hit_slow(uint32_t a, int width,
  * purpose (a few use page 0 as a scratch constant pool). */
 static inline void ppu_null_read_report(uint32_t a, int width, void* ra)
 {
+    if (g_lw_on > 0) g_loopwatch.n_nullread++;   /* DIA 58 */
     static int s_on = -1;
     if (s_on < 0) { const char* e = getenv("PS3_NULL_READ"); s_on = (e && *e == '0') ? 0 : 1; }
     if (!s_on) return;
     static long s_n = 0;
-    if (!PS3_LOG_FIRST(s_n, 16)) return;
+    if (!PS3_LOG_FIRST(s_n, 16)) {
+        /* DIA 59: cap global 16 esgotado -- cap por SITE (ra,a) p/ revelar o
+         * site do LACO (func_003003F8, NULL+0/+4) que o global escondia (os 16
+         * de transicao func_001352BC/NULL+0xB4 gastam o cap antes do laco).
+         * Tabela direct-mapped 64; chave = ra HOST (estavel por call site no
+         * lift) + offset null. Resolve o guest-fn SO ao reportar (max 4/site).
+         * Nao-atomico (diagnostico; a thread principal domina o laco). */
+        /* [FL62c] cap POR RA (dia 62): um byte-scan sobre a pagina nula
+         * (tty_write com buf NULL e len grande = 16384 offsets de um unico
+         * ra HOST no boot 218) saturava a tabela de 64 sites e escondia os
+         * sites reais do gargalo. Limite de 12 offsets distintos por ra
+         * HOST; o contador global (g_loopwatch.n_nullread) segue contando
+         * tudo. */
+        { static struct { void* ra; uint32_t n; } s_racap[32];
+          unsigned hi = (unsigned)(((uintptr_t)ra >> 4)) & 31u;
+          if (s_racap[hi].ra != ra) { s_racap[hi].ra = ra; s_racap[hi].n = 0; }
+          if (s_racap[hi].n >= 12u) return;
+          ++s_racap[hi].n;
+        }
+        static struct { void* ra; uint32_t a; uint32_t n; } s_sites[64];
+        unsigned h = (unsigned)(((uintptr_t)ra >> 4) ^ (a >> 2)) & 63u;
+        if (s_sites[h].ra != ra || s_sites[h].a != a) {
+            s_sites[h].ra = ra; s_sites[h].a = a; s_sites[h].n = 0;
+        }
+        uint32_t sn = s_sites[h].n++;
+        if (sn >= 4) return;
+        const uint32_t fn2 = ppu_prof_resolve_host(ra);
+        fprintf(stderr, "[null-read/site] guest read%d from 0x%08X (NULL+0x%X)"
+                        " by guest-fn=0x%08X (site n=%u)\n",
+                width * 8, a, a, fn2, sn + 1);
+        fflush(stderr);
+        return;
+    }
     const uint32_t fn = ppu_prof_resolve_host(ra);
     fprintf(stderr, "[null-read] guest read%d from 0x%08X (NULL+0x%X) by guest-fn=0x%08X%s" "\n",
             width * 8, a, a, fn, s_n == 16 ? "  [further NULL reads not reported]" : "");
@@ -1890,7 +2163,7 @@ static struct VmInlineInit {
         int d = 0;
         for (int i = 0; vars[i]; i++) if (getenv(vars[i])) d = 1;
         vm_inline_ok = !d;
-        static const char* const svars[] = { "PPU_WVAL", "PPU_WWATCH", "PT", 0 };
+        static const char* const svars[] = { "PPU_WVAL", "PPU_WVAL2", "PPU_WWATCH", "PT", 0 };
         int sd = 0;
         for (int i = 0; svars[i]; i++) if (getenv(svars[i])) sd = 1;
         vm_inline_st_ok = !sd;
@@ -1930,6 +2203,54 @@ uint8_t  vm_read8 (uint64_t a) { if (vm_oob((uint32_t)a,1)) return 0; vm_hotmap(
           fprintf(stderr, "[HOTREAD8] spinning on 0x%08X val=0x%02X tid=%lu guest-fn=0x%08X\n",
                   (uint32_t)a, vm_base[(uint32_t)a], GetCurrentThreadId(),
                   ppu_prof_resolve_host(__builtin_return_address(0)));
+          /* FIX dia 75p: uma vez por thread, a cadeia de chamadas do CONVIDADO
+           * que chegou a este laco. Os frames de host sao as proprias funcoes
+           * erguidas; o resolvedor do perfil da o endereco convidado de cada
+           * uma. (Sem isto o ciclo do menu so' sabia a folha do laco.) */
+          { static volatile LONG s_bt_tid = 0;
+            LONG tid = (LONG)GetCurrentThreadId();
+            if (InterlockedCompareExchange(&s_bt_tid, tid, 0) == 0) {
+                void* bt[48]; unsigned short fr = RtlCaptureStackBackTrace(0, 47, bt, 0);
+                uint32_t prev = 0; int shown = 0;
+                fprintf(stderr, "[HOTREAD-BT] 0x%08X:", (uint32_t)a);
+                for (int i = 0; i < fr && shown < 24; i++) {
+                    uint32_t g = ppu_prof_resolve_host(bt[i]);
+                    if (g && g != prev) { fprintf(stderr, " %08X", g); prev = g; shown++; }
+                }
+                fprintf(stderr, "%c", 10); } }
+          /* FIX dia 75q: no laco da busca de glifo do BLUS31004 (0x1ACC48),
+           * uma vez: registradores do convidado (r31 = objeto, r30 = chave, r3
+           * = no' atual, r7 = cabecalho) e hexdump do objeto e do cabecalho.
+           * Lido direto de vm_base para nao reentrar neste detector. */
+          { static int s_dumped = 0;
+            if (!s_dumped && ppu_prof_resolve_host(__builtin_return_address(0)) == 0x001ACC48u) {
+                s_dumped = 1;
+                extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;
+                ppu_context* c = g_active_ctx;
+                if (c) {
+                    const uint64_t* g = c->gpr;
+                    fprintf(stderr, "[HOTREAD-REG] r3=%08X r4=%08X r5=%08X r6=%08X r7=%08X r8=%08X"
+                                    " r27=%08X r28=%08X r29=%08X r30=%08X r31=%08X lr=%08X\n",
+                            (uint32_t)g[3], (uint32_t)g[4], (uint32_t)g[5], (uint32_t)g[6],
+                            (uint32_t)g[7], (uint32_t)g[8], (uint32_t)g[27], (uint32_t)g[28],
+                            (uint32_t)g[29], (uint32_t)g[30], (uint32_t)g[31], (uint32_t)c->lr);
+                    for (int bi = 0; bi < 3; bi++) {
+                        /* r31 = objeto FontSystem; r6 = no' sentinela do mapa (head);
+                         * r28 = entrada de glifo recem-criada (75q: era r7/r4). */
+                        uint32_t b = (uint32_t)(bi == 0 ? g[31] : bi == 1 ? g[6] : g[28]);
+                        if (b < 0x10000u || b >= 0x0F000000u) continue;
+                        fprintf(stderr, "[HOTREAD-MEM] @%08X:\n", b);
+                        for (uint32_t o = 0; o < 0x140u; o += 16) {
+                            fprintf(stderr, "  +%03X:", o);
+                            for (uint32_t k = 0; k < 16; k += 4) {
+                                const uint8_t* p = vm_base + b + o + k;
+                                fprintf(stderr, " %02X%02X%02X%02X", p[0], p[1], p[2], p[3]);
+                            }
+                            fprintf(stderr, "%c", 10);
+                        }
+                    }
+                    fflush(stderr);
+                } } }
           n=0; } }
       else { last=(uint32_t)a; n=0; } }
     return vm_base[(uint32_t)a]; }
@@ -1937,7 +2258,7 @@ uint16_t vm_read16(uint64_t a) { if (vm_oob((uint32_t)a,2)) return 0; ppu_rwatch
     { static PPU_THREAD_LOCAL uint32_t last=0xFFFFFFFFu; static PPU_THREAD_LOCAL uint32_t n=0;
       if ((uint32_t)a==last) { if (++n==200000) { fprintf(stderr, "[HOTREAD16] spinning on 0x%08X\n", (uint32_t)a); n=0; } } else { last=(uint32_t)a; n=0; } }
     return __builtin_bswap16(v); }
-uint32_t vm_read32(uint64_t a) { if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch_hit((uint32_t)a, 4, __builtin_return_address(0));
+uint32_t vm_read32(uint64_t a) { if (g_lw_on > 0) g_loopwatch.n_vmread++; if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch_hit((uint32_t)a, 4, __builtin_return_address(0));
     if ((uint32_t)a < 0x10000u) ppu_null_read_report((uint32_t)a, 4, __builtin_return_address(0));
     /* Raw SPU problem state: reading the outbound mailbox POPS it, so that one
      * cannot be served out of memory. Everything else in the window the SPU
@@ -2122,7 +2443,7 @@ static inline void barrier_watch_hit(uint32_t a, uint32_t v, int width, void* ra
 }
 static __attribute__((noinline)) void barrier_watch_hit_slow(uint32_t a, uint32_t v, int width, void* ra)
 {
-    if (s_store_watch < 0) s_store_watch = getenv("PPU_WVAL") || getenv("PPU_WWATCH") ? 1 : 0;
+    if (s_store_watch < 0) s_store_watch = (getenv("PPU_WVAL") || getenv("PPU_WWATCH") || getenv("PPU_WVAL2")) ? 1 : 0;
     /* PPU_WVAL=<hexvalue>: log every PPU store that WRITES this value, wherever
      * it lands. PPU_WWATCH answers "who writes this address"; when a bad value is
      * copied from node to node down a list, that only ever catches the copy.
@@ -2155,6 +2476,45 @@ static __attribute__((noinline)) void barrier_watch_hit_slow(uint32_t a, uint32_
               extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;
               extern void ppu_dump_guest_stack(ppu_context*, const char*);
               if (_n <= 3 && g_active_ctx) ppu_dump_guest_stack(g_active_ctx, "wv");
+              fflush(stderr);
+          }
+      } }
+
+    /* [F70W] DIA 70 (doc: ferramentas/patch_dia70.md): segundo vigia de valor,
+     * independente do PPU_WVAL acima (que fica intacto): PPU_WVAL2=<hex> +
+     * PPU_WVAL2_LO/HI (faixa de destino; default = tudo). Diferencas para o
+     * primeiro: a linha traz o lr do guest (ctx->lr, gravado pelo lifter em
+     * cada call site -- nomeia o chamador de verdade; o guest-fn resolve
+     * endereco de retorno do HOST e stubs fundidos (ICF) enganam) e os limites
+     * sao configuraveis: PPU_WVAL_MAX (linhas impressas, default 24; 0 = sem
+     * limite) e PPU_WVAL_STACK (quantas cadeias de guest sao dumpadas,
+     * default 3). Motivacao: o no viralata das listas A recebe 0x00C29D2C
+     * (palavra func de um descritor do .opd) em no+0, e o primeiro vigia, com
+     * o cap fixo de 24, podia gastar as linhas antes do evento. */
+    { static uint32_t s_w2 = 0xFFFFFFFFu, s_w2lo, s_w2hi;
+      static long s_vmax = -1, s_vstk = -1;
+      if (s_w2 == 0xFFFFFFFFu) { const char* e = getenv("PPU_WVAL2");
+                                 s_w2 = e ? (uint32_t)strtoul(e, 0, 0) : 0;
+                                 const char* lo = getenv("PPU_WVAL2_LO");
+                                 const char* hi = getenv("PPU_WVAL2_HI");
+                                 s_w2lo = lo ? (uint32_t)strtoul(lo, 0, 0) : 0;
+                                 s_w2hi = hi ? (uint32_t)strtoul(hi, 0, 0) : 0xFFFFFFFFu; }
+      if (s_vmax < 0) { const char* e = getenv("PPU_WVAL_MAX"); s_vmax = e ? atol(e) : 24; }
+      if (s_vstk < 0) { const char* e = getenv("PPU_WVAL_STACK"); s_vstk = e ? atol(e) : 3; }
+      if (s_w2 && v == s_w2 && a >= s_w2lo && a < s_w2hi) {
+          extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;
+          extern void ppu_dump_guest_stack(ppu_context*, const char*);
+          static long _n2 = 0;
+          long _i2 = ++_n2;
+          if (s_vmax == 0 || _i2 <= s_vmax) {
+              fprintf(stderr, "[F70W] 0x%08X <- 0x%X (w%d) guest-fn=0x%08X lr=0x%08X tid=%u\n",
+                      a, v, width, ppu_prof_resolve_host(ra),
+                      g_active_ctx ? (uint32_t)g_active_ctx->lr : 0u,
+                      g_active_ctx ? (unsigned)g_active_ctx->thread_id : 0u);
+              if (_i2 <= s_vstk && g_active_ctx) ppu_dump_guest_stack(g_active_ctx, "F70W");
+              fflush(stderr);
+          } else if (_i2 == s_vmax + 1) {
+              fprintf(stderr, "[F70W] --- limite de impressao %ld atingido (PPU_WVAL_MAX) ---\n", s_vmax);
               fflush(stderr);
           }
       } }
@@ -2259,6 +2619,653 @@ static __attribute__((noinline)) void barrier_watch_hit_slow(uint32_t a, uint32_
     }
 }
 
+/* FIX dia 74m (PS3_BGM_FIX=1): ganho zero da musica nos comandos de mix.
+ * O jogo grava 0.0 em [52]/[116] (offsets 0xD0/0x1D0) das copias de comando de
+ * 1584 B das vozes de streaming da BGM; o comando global tem 1.0 e o do narrador
+ * tem 0.4595 (esse se ouve). Trocamos o zero por 1.0 no ponto unico dos stores
+ * do lift (vm_write32/vm_write64 abaixo). As bases dos comandos sao aprendidas
+ * com as leituras do mix final (ps3_bgm_base_add, chamado do motor DMA em
+ * spu_dma.h). Custo desligado: 1 comparacao por store. [bgmfix] no log. */
+int g_bgm_fix = 0;   /* 0 = ainda nao olhou o env; 1 = ligado; -1 = desligado */
+int g_bgm_n = 0;
+uint32_t g_bgm_base[24];
+uint32_t g_bgm_sz[24];
+uint32_t g_bgm_lo = 0xFFFFFFFFu, g_bgm_hi = 0;
+unsigned long long g_bgm_fixed = 0;
+/* dia 75u2: ganho FORCADO calibravel (PS3_BGM_FIX_GAIN, padrao 0.24 desde o
+ * pedido do dono de 24/12 a noite: "baixe mais uns 20%"; era 0.30 e antes
+ * 1.0, que estourava a mistura). Por ser fixo, o controle de volume do jogo
+ * continua sem efeito ate' achar o escritor do 0.0. */
+float g_bgm_gain = 0.18f;   /* DIA 75u6: 0,24 (75r3) -> 0,18: a trilha do titulo fica ~3,5 dB acima da narracao em vez de 6 dB (menos passeio do AGC) */   /* DIA 75u5 (C): 0.24 -> 0.10. A musica (trilha do titulo) vinha 8 dB acima das vozes a 0.9 = "dialogo abaixo do BGM". PS3_BGM_FIX_GAIN continua valendo */
+/* ---- DIA 75y2 (doc: ferramentas/dia75y2_audio.md): NORMALIZACAO DAS VOZES.
+ * O dono relatou narrador (cena 35) e vozes de gameplay (cena 21) baixos e
+ * inconsistentes: "as vozes tem que seguir todos o mesmo volume". Nos comandos
+ * de mix de 1584 B o ganho de envio de cada camada vive em [52]/[116]
+ * (offsets 0xD0/0x1D0): a BGM sai 0.0 (o fix acima troca por g_bgm_gain), o
+ * narrador vem 0.4595 e as vozes de gameplay vem com ganhos proprios baixos.
+ * Aqui escalamos o ganho NAO-NULO das camadas classificadas como VOZ para um
+ * alvo comum (PS3_VOICE_TARGET). NUNCA reduzimos (o comando global vem 1.0 e
+ * nao deve descer); teto de escala 8x e de ganho resultante 1.2. Tipo por
+ * base: 0=desconhecida (a sonda classifica por word[3]==1), 1=BGM (so' fix
+ * zero), 2=voz (normalizar), 3=excluida (global/filme). PS3_VOICE_TARGET=0
+ * desliga a normalizacao (sondas ficam). */
+float g_voice_target = 0.9f;   /* DIA 75u4 (B): 0.9 -> 0.25 = mesma ordem da musica (0.24). A 0.9 a voz vinha ~14 dB acima da musica e o ganho do AGC oscilava entre os dois niveis (boot 320). PS3_VOICE_TARGET=0.9 volta ao antigo */
+int g_voice_fix = -1;               /* 0=nao olhou env; 1=ligado; -1=desligado */
+uint8_t g_bgm_kind[24];
+uint32_t g_bgm_gain_word;           /* bit-exato do ganho forcado (nao re-escalar) */
+unsigned long long g_voice_scaled = 0;
+unsigned long long g_volw_n = 0;    /* sonda de escritor [VOLW] */
+/* prototipos usados antes das definicoes (construtor global e store32) */
+static uint32_t _v75_f2w(float f);
+extern "C" void ps3_bgm_kind_seed(void);
+extern "C" uint32_t ps3_bgm_fix_word(uint32_t ea, uint32_t w);
+extern "C" int ps3_bgm_voice_active(void);   /* DIA 75u3: estado "voz ativa" para o AGC (cellAudio.c) */
+/* ---- DIA 75z2: normalizacao PROPORCIONAL a baseline. O alvo fixo do 75y2
+ * cravava 0.9 sempre e matava o slider/fade do jogo (os ganhos PUT pelo job
+ * SPU do mixer CRI refletem as categorias do jogo -- o [VOLW]=0 do 301
+ * provou que nao ha escritor PPU). Agora: baseline = MAIOR ganho visto da
+ * base de voz; ganho final = alvo x (atual / baseline). Slider do jogo
+ * multiplicando => todas as vozes na mesma fracao do alvo (consistencia e
+ * slider funcionando). [VOLMON]: monitor periodico dos ganhos p/ mapear o
+ * slider no teste do dono. */
+float g_voice_base[24];            /* baseline (maior ganho visto) por base */
+static uint32_t g_voice_last[24][2];   /* DIA 75c3 [VOLK]: ultimo valor ESCRITO por (base, offset 0xD0/0x1D0) = eco do PUT */
+static uint8_t g_voice_fx[24];   /* DIA 75u11: 1 = efeito de 30000 Hz (nao dispara o duck) */
+static uint8_t g_voice_w3p[24];   /* DIA 75u5: 1 = slot promovido a voz pelo tipo (w3=1) com ganho do jogo 0 */
+static int      g_u3_w3p = 1;      /* DIA 75u8: default 1 -- os slots w3=1 sao VOZ de streaming (VOLMON provou ganho 0,045 = BGM x duck = mudo na narracao; a teoria "efeitos" do 75u6 caiu: o tremor persistiu sem eles); a promocao devolve a voz ao alvo */
+static float    g_voice_knee = 0.35f;   /* DIA 75c3 [VOLK]: joelho da fala "cheia" (PS3_VOICE_KNEE) */
+static float    g_bgm_duck = 0.25f;   /* DIA 75u6: -12 dB sob a narracao */   /* DIA 75u5 (C): -16,5 dB sob a fala (o duck e' o que poe a voz acima da musica) */   /* DIA 75u4 (C): 0.25 -> 0.40 (-8 dB). O degrau de 12 dB a cada frase era o "sobe e desce" do boot 320 */   /* DIA 75u3: 0.35 -> 0.25 (-12 dB). DIA 75n3 [DUCK]: fator da musica enquanto ha fala ativa (PS3_DUCK) */
+static unsigned long long g_voice_put_ms[24];   /* DIA 75p3 [DUCK]: tick do ultimo PUT do mixer (ou store) na base de voz */
+static unsigned long long g_voice_on_ms[24];    /* DIA 75p3 [DUCK]: inicio do trecho ativo atual da base */
+static unsigned g_duck_hold = 4000u, g_duck_min = 200u;   /* DIA 75u7: 4000 ms vira padrao (validado nos boots 324/327) */   /* DIA 75u4 (C): hold 800 -> 2500 ms = cobre o intervalo entre frases */
+static unsigned g_duck_atk = 250u, g_duck_rel = 800u;   /* DIA 75u4 (C): rampas do duck em ms (PS3_DUCK_ATK_MS / PS3_DUCK_REL_MS; 0 = degrau como 75u3) */
+static float g_duck_rc = 1.0f, g_duck_rf = 1.0f; static unsigned long long g_duck_r0 = 0ull; static unsigned g_duck_rm = 0u;   /* DIA 75u4 (C): estado da rampa (valor atual, inicial, tick inicial, duracao) */   /* DIA 75u3: 500/400 -> 800/200 ms. DIA 75p3 [DUCK]: voz ativa = PUT ha' menos de hold ms; trecho >= min ms (PS3_DUCK_HOLD/PS3_DUCK_MIN) */
+static uint32_t g_bgm_forced[24][2];   /* DIA 75u3 [DUCK]: ultima palavra que o fix FORCOU em (base, 0xD0/0x1D0); o PUT do mixer a devolve no tick seguinte */
+static float    g_movie_gain = 0.9f;   /* DIA 75u4 (D): 0.9 -> 2.0. Com 0.9 o filme vinha a -21..-34 dB cru (picos 0,04-0,18) e o AGC tinha de salvar a cada troca de cena */   /* DIA 75u3 [MOVIE]: ganho dos slots de filme USM (tipo 4), no lugar do fix da BGM a 0.24 (PS3_MOVIE_GAIN) */
+static uint32_t g_movie_word;          /* DIA 75u3 [MOVIE]: bit-exato de g_movie_gain */
+static int      g_u3_cont = 1, g_u3_selfprom = 0, g_u3_movie = 1;   /* DIA 75u3: chaves PS3_DUCK_CONT=0 / PS3_VOICE_SELFPROMOTE=1 / PS3_MOVIE_SLOT=0 */
+static int      g_u3_logmax = 400, g_u3_movlog = 16;                /* DIA 75u3: tetos dos logs [DUCK] (PS3_DUCK_LOG) e [MOVIE] (PS3_MOVIE_LOG) */
+static unsigned long long g_bgm_rewr = 0, g_movie_fixed = 0;        /* DIA 75u3: contadores */
+/* DIA 75u3 [DUCK]: w e' uma palavra que o PROPRIO FIX escreveu nesta (base,
+ * offset 0xD0/0x1D0)? = ganho puro (g_bgm_gain_word) ou a ultima forcada.
+ * Esse ganho e' o zero "logico" da BGM: no PUT e' reescrito com o duck
+ * atual (antes so' o zero era, e a musica ficava presa em 0.24 ou 0.084
+ * ate' o jogo escrever 0 de novo) e NAO promove a base a "voz" (o 75r3
+ * promovia e a voz ficava presa em 0.084 = -20.6 dB). */
+static int bgm_forced_word(int i, uint32_t off, uint32_t w)
+{
+    if (w == 0u) return 0;
+    if (w == g_bgm_gain_word) return 1;
+    if (i < 0 || i >= 24) return 0;
+    return g_bgm_forced[i][(off == 0xD0u) ? 0 : 1] == w;
+}
+unsigned long long g_volmon_tick = 0;
+
+extern "C" void ps3_bgm_base_add(uint32_t ea, uint32_t sz)
+{
+    int i;
+    if (ea < g_bgm_lo) g_bgm_lo = ea;
+    if (ea + sz > g_bgm_hi) g_bgm_hi = ea + sz;
+    for (i = 0; i < g_bgm_n && g_bgm_base[i] != ea; i++) {}
+    if (i < g_bgm_n) { if (g_bgm_sz[i] < sz) g_bgm_sz[i] = sz; return; }
+    if (g_bgm_n < 24) { g_bgm_base[g_bgm_n] = ea; g_bgm_sz[g_bgm_n] = sz; g_bgm_n++; }
+}
+/* dia 74o: o gate do FIX roda no store INLINE do lift (ppu_memory.h), que nao
+ * passa pelos vm_write32/64 deste arquivo; inicializa o env e semeia as bases
+ * num construtor global (antes do main). */
+struct Ps3BgmFixInit {
+    Ps3BgmFixInit() {
+        g_bgm_fix = getenv("PS3_BGM_FIX") ? 1 : -1;
+        /* dia 75u2: ganho FORCADO calibravel (PS3_BGM_FIX_GAIN, padrao 0.30).
+         * O 1.0 original tapou o som mas estourou a mistura (varias camadas de
+         * BGM a 1.0 somadas) e, por ser fixo, o controle de volume do jogo
+         * ficou sem efeito. PS3_BGM_FIX_GAIN=<float> em (0,1]. */
+        { const char* _ge = getenv("PS3_BGM_FIX_GAIN");
+          if (_ge) { float _gf = (float)atof(_ge); if (_gf > 0.0f && _gf <= 1.0f) g_bgm_gain = _gf; } }
+        /* DIA 75y2: normalizacao das vozes. PS3_VOICE_TARGET=<float> (0 desliga);
+         * sem env LIGA com alvo 0.9. */
+        g_bgm_gain_word = _v75_f2w(g_bgm_gain);
+                /* DIA 75h3 [H3DEF]: defaults de audio NO EXE. Se o jogo abre sem o
+         * .bat (atalho proprio), PS3_AUDIO_SHUNT ausente = client de audio
+         * nao nasce (mudo TOTAL) e PS3_BGM_FIX ausente = BGM muda. Viram
+         * default LIGADO; setar =0 desliga. O .bat do dono seta os mesmos. */
+        { static int _hd = -1;
+          if (_hd < 0) { _hd = 1;
+              if (!getenv("PS3_AUDIO_SHUNT")) _putenv("PS3_AUDIO_SHUNT=1");
+              if (!getenv("PS3_BGM_FIX")) _putenv("PS3_BGM_FIX=1"); } }
+{ const char* _ve = getenv("PS3_VOICE_TARGET"); { const char* _ke = getenv("PS3_VOICE_KNEE"); if (_ke && *_ke) g_voice_knee = (float)atof(_ke); }
+          { const char* _de = getenv("PS3_DUCK"); if (_de && *_de) g_bgm_duck = (float)atof(_de); }   /* DIA 75n3 [DUCK] */
+          { const char* _he = getenv("PS3_DUCK_HOLD"); if (_he && *_he) g_duck_hold = (unsigned)atoi(_he);
+            const char* _me = getenv("PS3_DUCK_MIN"); if (_me && *_me) g_duck_min = (unsigned)atoi(_me); }
+          { const char* _ae = getenv("PS3_DUCK_ATK_MS"); if (_ae && *_ae) g_duck_atk = (unsigned)atoi(_ae);   /* DIA 75u4 (C): rampas */
+            const char* _re = getenv("PS3_DUCK_REL_MS"); if (_re && *_re) g_duck_rel = (unsigned)atoi(_re); const char* _we = getenv("PS3_VOICE_W3PROMOTE"); if (_we && *_we == '0') g_u3_w3p = 0; else if (_we && *_we == '1') g_u3_w3p = 1; }   /* DIA 75u8: =1 liga a promocao (default ja e' 1) */   /* DIA 75p3 [DUCK] */
+          { const char* _ce = getenv("PS3_DUCK_CONT"); if (_ce && *_ce == '0') g_u3_cont = 0;             /* DIA 75u3: 0 = duck so' no instante do zero (como 75r3) */
+            const char* _pe = getenv("PS3_VOICE_SELFPROMOTE"); if (_pe && *_pe == '1') g_u3_selfprom = 1; /* DIA 75u3: 1 = o ganho do fix volta a promover a voz (como 75r3) */
+            const char* _se = getenv("PS3_MOVIE_SLOT"); if (_se && *_se == '0') g_u3_movie = 0;           /* DIA 75u3: 0 = filmes com o fix da BGM (como 75r3) */
+            const char* _le = getenv("PS3_DUCK_LOG"); if (_le && *_le) g_u3_logmax = atoi(_le);
+            const char* _ne = getenv("PS3_MOVIE_LOG"); if (_ne && *_ne) g_u3_movlog = atoi(_ne);
+            const char* _mg = getenv("PS3_MOVIE_GAIN"); if (_mg && *_mg) { float _mf = (float)atof(_mg);
+              if (_mf > 0.0f && _mf <= 4.0f) g_movie_gain = _mf;   /* DIA 75u4 (D): teto do env 1.5 -> 4.0 */ }
+            if (g_u3_logmax < 0) g_u3_logmax = 0;
+            if (g_u3_movlog < 0) g_u3_movlog = 0;
+            g_movie_word = _v75_f2w(g_movie_gain); }   /* DIA 75u3 */
+          if (_ve) { float _vf = (float)atof(_ve);
+              if (_vf <= 0.0f) { g_voice_fix = -1; g_voice_target = 0.0f; }
+              else { g_voice_fix = 1; if (_vf <= 1.5f) g_voice_target = _vf; } }
+          else g_voice_fix = 1; }
+        if (g_bgm_fix > 0) {
+            static const uint32_t _sb[12] = { 0x141AEEE0u, 0x141C4760u, 0x141D9FE0u, 0x141EF860u,
+                0x142050E0u, 0x1421A960u, 0x142301E0u, 0x1611F3A0u, 0x158BFE40u, 0x1611BBA0u, 0x1611FBA0u, 0x13D741D0u };   /* DIA 75u3: + 2 filmes USM + o global */
+            int _si;
+            for (_si = 0; _si < 12; _si++) ps3_bgm_base_add(_sb[_si], 1584u);
+            ps3_bgm_kind_seed();   /* DIA 75y2: tipos das bases semeadas */
+            fprintf(stderr, "[bgmfix] ligado; ganho=%.2f; bases semeadas: %d; voz alvo=%.2f (%s); 75u3: duck=%.2f hold=%u min=%u rampa=%u/%ums filme=%.2f tipo4=%d cont=%d\n",
+                    g_bgm_gain, g_bgm_n, g_voice_target, g_voice_fix > 0 ? "ON" : "OFF",
+                    g_bgm_duck, g_duck_hold, g_duck_min, g_duck_atk, g_duck_rel, g_movie_gain, g_u3_movie, g_u3_cont);   /* DIA 75u3: defaults no log */
+            fflush(stderr);
+        }
+    }
+};
+static Ps3BgmFixInit s_ps3_bgm_init;
+
+
+/* ---- DIA 75y2: utilidades de voz/ganho (ver globais acima) ---- */
+extern "C" uint32_t ps3_voice_scale_word(uint32_t ea, uint32_t w);
+extern "C" void ps3_voice_maybe_promote(int i, uint32_t word3, uint32_t g0, uint32_t g1,
+                                        uint32_t r237, uint32_t r318);
+extern "C" void ps3_bgm_kind_seed(void);
+static uint32_t _v75_f2w(float f) { uint32_t w; memcpy(&w, &f, 4); return w; }
+static float _v75_w2f(uint32_t w) { float f; memcpy(&f, &w, 4); return f; }
+static uint32_t _v75_be(const uint8_t* p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+static int _v75_find(uint32_t ea, uint32_t* off_out)
+{
+    int i;
+    for (i = 0; i < g_bgm_n; i++) {
+        uint32_t b = g_bgm_base[i];
+        if (ea >= b && ea < b + g_bgm_sz[i]) { if (off_out) *off_out = ea - b; return i; }
+    }
+    return -1;
+}
+/* DIA 75u3 [MOVIE]: grava o ganho do filme (big-endian) em p (0 = so' devolve a
+ * palavra, para o store escalar) e loga as primeiras PS3_MOVIE_LOG (16) vezes. */
+static uint32_t bgm_movie_write(uint8_t* p, uint32_t ea, uint32_t off, uint32_t cur)
+{
+    if (p) { p[0] = (uint8_t)(g_movie_word >> 24); p[1] = (uint8_t)(g_movie_word >> 16);
+             p[2] = (uint8_t)(g_movie_word >> 8);  p[3] = (uint8_t)g_movie_word; }
+    if (g_movie_fixed < (unsigned long long)g_u3_movlog)
+        fprintf(stderr, "[MOVIE] slot=%08X +%03X ganho %.4f -> %.2f (n=%llu)\n",
+                ea, off, _v75_w2f(cur), g_movie_gain, g_movie_fixed + 1ull);
+    ++g_movie_fixed;
+    return g_movie_word;
+}
+
+/* Tipos das bases semeadas: BGM nunca sobe; narrador sobe; global/filme
+ * excluidas; 0x142301E0 e 0x158BFE40 ficam desconhecidas para a sonda
+ * classificar (as 5 primeiras sao os streams da BGM). DIA 75u3: tipo 4 = filme USM (1611BBA0/1611FBA0, ganho PS3_MOVIE_GAIN) e o global 13D741D0 vira BGM. */
+extern "C" void ps3_bgm_kind_seed(void)
+{
+    int i;
+    for (i = 0; i < g_bgm_n; i++) {
+        uint32_t b = g_bgm_base[i];
+        if (b == 0x1611F3A0u) g_bgm_kind[i] = 3;   /* filme antigo: excluida */
+        else if (b == 0x1421A960u)                g_bgm_kind[i] = 2;   /* DIA 75u6: volta a tipo 2 (ganho 0,9 e dispara o duck): e' o fluxo pre-misturado da cena (narracao + musica) */   /* narrador */
+        else if (b == 0x1611BBA0u || b == 0x1611FBA0u) g_bgm_kind[i] = (g_u3_movie > 0) ? 4 : 0;   /* DIA 75u3 [MOVIE]: filme USM com ganho proprio; PS3_MOVIE_SLOT=0 -> 0 (como 75r3) */
+        else if (b == 0x141AEEE0u || b == 0x141C4760u || b == 0x141D9FE0u ||
+                 b == 0x141EF860u || b == 0x142050E0u || b == 0x13D741D0u) g_bgm_kind[i] = 1;  /* BGM (+ o global 13D741D0, DIA 75u3) */
+    }
+}
+/* Sonda [VOLW]: QUEM escreve ganhos nos comandos de mix (o controle de volume
+ * do jogo mora nesse escritor; o caminho inline do lift nao passa pelos
+ * vm_write32 HLE, por isso a sonda fica no gate de store, com o ra). */
+extern "C" void ps3_voice_writer_note(uint32_t ea, uint32_t w, void* ra, int era_zero)
+{
+    uint32_t off; int i;
+    i = _v75_find(ea, &off);
+    if (i < 0 || (off != 0xD0u && off != 0x1D0u)) return;
+    ++g_volw_n;
+    if (g_volw_n <= 64ull || (g_volw_n & (g_volw_n - 1ull)) == 0ull) {
+        extern uint32_t ppu_prof_resolve_host(void*);
+        fprintf(stderr, "[VOLW] ganho %s ea=%08X <- %08X (%.4f) base=%08X kind=%u guest-fn=%08X n=%llu\n",
+                era_zero ? "ZERO" : "valor", ea, w, _v75_w2f(w), g_bgm_base[i],
+                (unsigned)g_bgm_kind[i], ppu_prof_resolve_host(ra), g_volw_n);
+        fflush(stderr);
+    }
+}
+/* Classificacao de base desconhecida: word[3] (offset 0xC) == 1 e ganho
+ * positivo pequeno = voz de streaming do mixer CRI. Loga 1x por base. */
+extern "C" void ps3_voice_maybe_promote(int i, uint32_t word3, uint32_t g0, uint32_t g1,
+                                        uint32_t r237, uint32_t r318)
+{
+    static uint8_t clslog[24];
+    float f0 = _v75_w2f(g0);
+    if (i < 0 || i >= 24) return;
+    if (g_bgm_kind[i] != 0) return;
+    if (word3 == 1u && g0 == 0u && g_u3_w3p > 0) {   /* DIA 75u5 (A): slot de fluxo w3=1 cujo ganho do jogo e' 0 em todo PUT (os 5 slots de dialogo dos boots 320/321) = VOZ */
+        g_bgm_kind[i] = 2; g_voice_w3p[i] = 1;
+        if (clslog[i] != 3) { clslog[i] = 3;
+            fprintf(stderr, "[VOLCLS] base=%08X VOZ pelo tipo (w3=1, ganho do jogo=0) -> alvo %.2f (75u5)\n", g_bgm_base[i], g_voice_target); fflush(stderr); }
+        return; }
+    if (word3 == 1u && g0 != 0u && f0 > 0.0f && f0 < 8.0f
+        && (g_u3_selfprom > 0 || !bgm_forced_word(i, 0xD0u, g0))) {   /* DIA 75u3 (A1): ganho que o proprio fix escreveu NAO promove a voz */
+        g_bgm_kind[i] = 2;
+        if (clslog[i] != 1) { clslog[i] = 1;   /* DIA 75u3: loga tambem a base que antes so' tinha logado "nao-voz" */
+            fprintf(stderr, "[VOLCLS] base=%08X VOZ (w3=1) g@0D0=%.4f g@1D0=%.4f r237=%u r318=%u\n",
+                    g_bgm_base[i], f0, _v75_w2f(g1), r237, r318); fflush(stderr); }
+    } else if (clslog[i] != 2) { clslog[i] = 2;
+        fprintf(stderr, "[VOLCLS] base=%08X nao-voz (w3=%u) g@0D0=%.4f g@1D0=%.4f r237=%u r318=%u\n",
+                g_bgm_base[i], word3, f0, _v75_w2f(g1), r237, r318); fflush(stderr); }
+}
+/* Escala o ganho NAO-NULO de uma camada de voz para o alvo comum. Regras:
+ * nunca reduz (esc >= 1); teto de escala 8x e de ganho 1.2; ignora o valor
+ * bit-exato do ganho forcado da BGM e magnitudes absurdas; base desconhecida
+ * e' classificada na hora lendo word[3] da memoria convidada. */
+extern "C" uint32_t ps3_voice_scale_word(uint32_t ea, uint32_t w)
+{
+    uint32_t off, nw; float f, alvo, esc, novo; int i;
+    if (g_voice_fix <= 0) return w;
+    if (w == 0u || w == g_bgm_gain_word) return w;
+    /* DIA 75z2b [VOLLOOP]: o PUT do mixer devolve o valor que ESCALAMOS no tick
+     * anterior (0.9); sem este skip a baseline "subia" para 0.9 e a normalizacao
+     * virava no-op (esc 1.00 nos ganhos seguintes, visto no 302). */
+    { uint32_t _tw; float _tv = g_voice_target; memcpy(&_tw, &_tv, 4);
+      if (w == _tw) return w; }
+    i = _v75_find(ea, &off);
+    if (i < 0 || (off != 0xD0u && off != 0x1D0u)) return w;
+    if (g_u3_selfprom <= 0 && bgm_forced_word(i, off, w)) return w;   /* DIA 75u3 (A1): palavra que o fix da BGM forcou -- nao e' ganho de voz */
+    f = _v75_w2f(w);
+    if (!(f > 0.0f && f < 8.0f)) return w;
+    if (g_bgm_kind[i] == 0) {
+        if (vm_base && ea >= off && off + 0x4FCu <= g_bgm_sz[i]) {
+            const uint8_t* c = vm_base + (ea - off);
+            ps3_voice_maybe_promote(i, _v75_be(c + 0xCu), w, _v75_be(c + 0x1D0u),
+                                    _v75_be(c + 0x3B4u), _v75_be(c + 0x4F8u));
+        }
+        if (g_bgm_kind[i] != 2) return w;
+    }
+    if (g_bgm_kind[i] != 2) return w;
+    alvo = g_voice_target;
+    if (!(alvo > 0.0f) || alvo > 1.5f) return w;
+    {   /* DIA 75c3 [VOLK]: ECO do PUT. O mixer devolve no tick seguinte o valor
+         * que ESCALAMOS (o 75z2 viu isso matar a baseline: 0.4595 -> 0.9 e ela
+         * "subia" para 0.9). Com o joelho o eco nao e' so' o alvo: todo fade
+         * escalado volta. Eco bit-exato = o jogo nao mudou o ganho -> mantem a
+         * mesma saida. */
+        int _k = (off == 0xD0u) ? 0 : 1;
+        if (g_voice_last[i][_k] == w) return w;
+        /* baseline = maior ganho ORIGINAL visto por base */
+        if (g_voice_base[i] <= 0.0f || (f > g_voice_base[i] && f < 0.99f)) {   /* DIA 75d3 [VOLK2]: 1.0 = comando sem atenuacao, nao conta */
+            if (f < 0.15f && g_voice_base[i] <= 0.0f) return w;   /* fade-in inicial: ainda nao baseline */
+            g_voice_base[i] = f;
+            fprintf(stderr, "[VOLBASE] base=%08X baseline=%.4f\n", g_bgm_base[i], f);
+            fflush(stderr);
+        }
+        {
+            float base = g_voice_base[i], n, knee = g_voice_knee;
+            if (!(base > 0.0f)) return w;
+            n = f / base; if (n > 1.0f) n = 1.0f;
+            if (!(knee > 0.0f)) knee = 0.35f;
+            /* JOELHO: fala "cheia" (>= joelho do maximo da base) vira o alvo
+             * comum = mesma altura em TODAS as telas (pedido do dono); abaixo do
+             * joelho e' fade da propria fala e segue rampa ate' o alvo. */
+            if (n >= knee) novo = alvo; else novo = alvo * (n / knee);
+            esc = (f > 0.0f) ? (novo / f) : 1.0f;
+        }
+        if (novo > 1.2f) novo = 1.2f;
+    }
+    ++g_voice_scaled;
+    if (g_voice_scaled <= 60ull || (g_voice_scaled & 255ull) == 0ull) {
+        fprintf(stderr, "[VOLFIX] base=%08X off=%03X ganho %.4f -> %.4f (esc %.2f frac %.2f) n=%llu\n",
+                g_bgm_base[i], off, f, novo, esc, (g_voice_base[i] > 0.0f) ? (f / g_voice_base[i]) : 0.0f, g_voice_scaled);
+        fflush(stderr);
+    }
+    nw = _v75_f2w(novo);
+    g_voice_last[i][(off == 0xD0u) ? 0 : 1] = nw;   /* DIA 75c3 [VOLK]: registra o eco */
+    { unsigned long long _nm = GetTickCount64();
+      if (!g_voice_put_ms[i] || _nm - g_voice_put_ms[i] > g_duck_hold) g_voice_on_ms[i] = _nm;
+      g_voice_put_ms[i] = _nm; }
+    return nw;
+}
+/* Ponto UNICO do gate inline (macro PS3_BGM_CHECK32 do ppu_memory.h): zero ->
+ * fix da BGM (com sonda de escritor ZERO); valor -> sonda do escritor +
+ * normalizacao de voz. */
+extern "C" uint32_t ps3_bgm_store32(uint32_t ea, uint32_t w, void* ra)
+{
+    if (w == 0u) { ps3_voice_writer_note(ea, w, ra, 1); return ps3_bgm_fix_word(ea, w); }
+    ps3_voice_writer_note(ea, w, ra, 0);
+    return ps3_voice_scale_word(ea, w);
+}
+/* DIA 75n3 [DUCK]: voz acima da musica. Enquanto alguma base de VOZ (k2) tem
+ * ganho ativo (eco != 0 = o jogo deu ganho e nao escreveu 0), a musica (k1)
+ * toca com fator g_bgm_duck (PS3_DUCK, default 0.45 = -7 dB). */
+static int bgm_voice_active(void)
+{
+    unsigned long long _nm = GetTickCount64();
+    for (int _i = 0; _i < g_bgm_n; _i++)
+        if (g_bgm_kind[_i] == 2 && !g_voice_fx[_i] && (g_voice_last[_i][0] || g_voice_last[_i][1]) && g_voice_put_ms[_i]
+            && _nm - g_voice_put_ms[_i] < g_duck_hold
+            && _nm - g_voice_on_ms[_i] >= g_duck_min) return 1;   /* DIA 75p3: sinal por tempo, nao pelo eco */
+    return 0;
+}
+static float bgm_gain_now(void)
+{
+    static int _st = 0; static unsigned _dn = 0; static unsigned long long _st_ms = 0ull;
+    int a = bgm_voice_active();
+    if (a != _st) { _st = a; ++_dn;
+        if (_dn <= (unsigned)g_u3_logmax)   /* DIA 75u3: teto 40 -> PS3_DUCK_LOG (400) */
+            fprintf(stderr, "[DUCK] voz %s -> musica x %.2f (n=%u, estado anterior durou %llu ms)\n",
+                    a ? "ATIVA" : "parada", a ? g_bgm_duck : 1.0f, _dn,
+                    (unsigned long long)(GetTickCount64() - _st_ms)); _st_ms = GetTickCount64(); g_duck_rf = g_duck_rc; g_duck_r0 = _st_ms; g_duck_rm = a ? g_duck_atk : g_duck_rel; if (!g_duck_rm) g_duck_rc = a ? g_bgm_duck : 1.0f; }   /* DIA 75u4 (C): inicia a rampa */
+    {   /* DIA 75u4 (C): RAMPA linear (PS3_DUCK_ATK_MS para baixar, PS3_DUCK_REL_MS para
+         * subir) em vez do degrau. Chamada a cada tick do mixer, por slot: o valor
+         * avanca com o relogio, entao a rampa fica igual para todos os slots. */
+        float _tg = a ? g_bgm_duck : 1.0f; unsigned long long _el;
+        if (g_duck_rm == 0u) return _tg;
+        _el = GetTickCount64() - g_duck_r0; if (_el > g_duck_rm) _el = g_duck_rm;
+        g_duck_rc = g_duck_rf + (_tg - g_duck_rf) * (float)((double)_el / (double)g_duck_rm);
+        return g_duck_rc; }
+}
+
+/* DIA 75u3: estado "voz ativa" (o mesmo sinal do duck) para o AGC do
+ * cellAudio.c (linkage C): com fala ativa o ganho do AGC nao sobe. Chamado
+ * da thread de mix; so' le as globais acima (mesma concorrencia do duck). */
+extern "C" int ps3_bgm_voice_active(void) { return bgm_voice_active(); }
+extern "C" uint32_t ps3_bgm_fix_word(uint32_t ea, uint32_t w)   /* dia 74o: visivel ao store inline */
+{
+    int i;
+    if (w != 0u) {   /* DIA 75y2: voz. DIA 75u3 (A2): palavra que o fix forcou = zero "logico" (segue para o fix) */
+        uint32_t _fo; int _fi = _v75_find(ea, &_fo);
+        if (g_u3_cont <= 0 || _fi < 0 || (_fo != 0xD0u && _fo != 0x1D0u) || !bgm_forced_word(_fi, _fo, w))
+            return ps3_voice_scale_word(ea, w); }
+    for (i = 0; i < g_bgm_n; i++) {
+        uint32_t b = g_bgm_base[i];
+        if (ea < b || ea >= b + g_bgm_sz[i]) continue;
+        uint32_t off = ea - b;
+        if (off != 0xD0u && off != 0x1D0u) return w;
+        /* DIA 75k3 [VOLK3]: o JOGO escreveu 0 numa base de voz = parada de verdade.
+         * Zera o eco (o PUT do mixer nao vai ressuscitar a voz) e retorna 0. */
+        if (g_bgm_kind[i] == 2) { g_voice_last[i][(off == 0xD0u) ? 0 : 1] = 0u; return w; }
+        if (g_bgm_kind[i] == 6) { g_voice_last[i][(off == 0xD0u) ? 0 : 1] = 0u; return w; }   /* DIA 75u5: zero do jogo no leito = parada */
+        if (g_bgm_kind[i] == 3) return w;
+        if (g_bgm_kind[i] == 4) return bgm_movie_write(nullptr, ea, off, w);   /* DIA 75u3 (A4): zero no filme = ganho proprio */
+        g_bgm_fixed++;
+        if (g_bgm_fixed <= 24ull || (g_bgm_fixed & (g_bgm_fixed - 1)) == 0ull) {
+            fprintf(stderr, "[bgmfix] ea=%08X off=%03X <- %.2f (era 0, fix n=%llu)\n",
+                    ea, off, g_bgm_gain, g_bgm_fixed);
+            fflush(stderr);
+        }
+        { uint32_t _gw; { float _gf = g_bgm_gain * bgm_gain_now(); memcpy(&_gw, &_gf, 4); } g_bgm_forced[i][(off == 0xD0u) ? 0 : 1] = _gw; return _gw; }   /* DIA 75u3: registra a palavra forcada */
+    }
+    return w;
+}
+
+
+/* dia 74o: par de palavras gravado por stfd/vm_write64 (0xD0..0xD7 e 0x1D0..0x1D7);
+ * corrige as duas metades. */
+extern "C" uint64_t ps3_bgm_fix_pair64(uint32_t ea, uint64_t v)
+{
+    uint32_t hi = (uint32_t)(v >> 32);
+    uint32_t lo = (uint32_t)v;
+    hi = hi ? ps3_voice_scale_word(ea, hi) : ps3_bgm_fix_word(ea, hi);
+    lo = lo ? ps3_voice_scale_word(ea + 4u, lo) : ps3_bgm_fix_word(ea + 4u, lo);
+    return ((uint64_t)hi << 32) | lo;
+}
+
+
+/* dia 74p: copia em bloco (vm_memcpy_to/vm_memset) nao passa pelos stores
+ * escalares; se a copia cobriu um offset de ganho (0xD0/0x1D0) de uma base,
+ * corrige o byte 0.0 para 1.0 direto na memoria convidada. */
+
+
+/* dia 74q: o job do mixer PUTA o comando de volta (1584 B) a cada tick; se o
+ * ganho de envio vier 0.0, corrige no LS ANTES da copia do motor DMA pousar na
+ * memoria. A partir do tick seguinte o mixer le 1.0 e o conserto se mantem. */
+/* DIA 75u11 [SET]: tipo por CONJUNTO, nao por endereco (os slots sao reusados).
+ * Chamado a cada PUT de comando do mixer. Uma execucao termina quando um slot
+ * ja' visto aparece de novo; os streams de 48000 Hz que nasceram nela formam o
+ * conjunto: 6 = DEMO (a 1a e' a voz), 5 = musica 5.1. */
+static uint32_t g_set_now, g_set_prev, g_set_born, g_set_over, g_set_clean;
+static uint32_t g_set_pos[24];
+static uint8_t  g_set_def[24], g_set_first;
+static void bgm_set_kind(int i, uint8_t kind, int over)
+{
+    uint32_t bit = 1u << i;
+    if (over && !(g_set_over & bit)) g_set_def[i] = g_bgm_kind[i];
+    if (over) g_set_over |= bit; else g_set_over &= ~bit;
+    if (g_bgm_kind[i] == kind && (kind != 2 || g_voice_w3p[i])) return;
+    g_bgm_kind[i] = kind;
+    g_voice_w3p[i] = (kind == 2);
+    g_set_clean |= bit;   /* o proximo PUT troca o ganho que o port inventou por 0 */
+}
+static void bgm_set_track(int i, uint8_t* ls, uint32_t size)
+{
+    static int on = -1, nlog = 0;
+    uint32_t bit = 1u << i, pos, off;
+    int k, n = 0;
+    if (on < 0) { const char* e = getenv("PS3_VOICE_SET"); on = !(e && *e == '0'); }
+    if (!on || size < 0x1D4u) return;
+    if (g_set_now & bit) {   /* comecou outra execucao: decide o conjunto da anterior */
+        for (k = 0; k < 24; k++) n += (g_set_born >> k) & 1u;
+        if (n == 5 || n == 6) {
+            for (k = 0; k < 24; k++)
+                if ((g_set_born >> k) & 1u) bgm_set_kind(k, (n == 6 && k == g_set_first) ? 2 : 1, 1);
+            if (nlog < 200) { nlog++;
+                fprintf(stderr, "[SET] conjunto de %d: %s 1o slot=%08X (n=%d)\n", n,
+                        n == 6 ? "DEMO, voz no" : "musica,", g_bgm_base[g_set_first], nlog); fflush(stderr); }
+        } else {
+            for (k = 0; k < 24; k++)
+                if (((g_set_born & g_set_over) >> k) & 1u) bgm_set_kind(k, g_set_def[k], 0);
+        }
+        g_set_prev = g_set_now; g_set_now = 0u; g_set_born = 0u;
+    }
+    g_set_now |= bit;
+    pos = _v75_be(ls + 0x18u);
+    if (_v75_be(ls + 0xCu) == 1u && g_bgm_kind[i] != 3 && g_bgm_kind[i] != 4
+        && pos < 4800u && (!(g_set_prev & bit) || pos < g_set_pos[i])) {
+        if (_v75_be(ls + 0x10u) == 48000u) { if (!g_set_born) g_set_first = (uint8_t)i; g_set_born |= bit; }
+        else if (g_set_over & bit) bgm_set_kind(i, g_set_def[i], 0);
+        g_voice_fx[i] = (_v75_be(ls + 0x10u) == 30000u);   /* so' os bancos de efeito tem 30000 Hz */
+    }
+    g_set_pos[i] = pos;
+    if (g_set_clean & bit) {
+        g_set_clean &= ~bit;
+        for (off = 0xD0u; off <= 0x1D0u; off += 0x100u) {
+            uint32_t w = _v75_be(ls + off); int s = (off == 0xD0u) ? 0 : 1;
+            if (bgm_forced_word(i, off, w) || w == g_voice_last[i][s]) memset(ls + off, 0, 4);
+            g_voice_last[i][s] = 0u;
+        }
+        g_voice_base[i] = 0.0f; g_voice_put_ms[i] = 0ull;
+    }
+}
+extern "C" void ps3_bgm_fix_ls_block(uint32_t ea, uint8_t* ls, uint32_t size)
+{
+    int i;
+    uint32_t off;
+    for (i = 0; i < g_bgm_n; i++) {
+        if (g_bgm_base[i] != ea) continue;
+        bgm_set_track(i, ls, size);   /* DIA 75u11 */
+        /* DIA 75y2: camada de VOZ -- classificar (word[3] do LS) e escalar os
+         * ganhos nao-nulos para o alvo; o PUT do mixer devolve o comando a
+         * cada tick, entao sem isso o valor do jogo voltaria. Roda ANTES do
+         * fix zero (que so' mexe em 0.0 e nao desfaz a escala). */
+        if (g_voice_fix > 0 && g_bgm_kind[i] != 1 && g_bgm_kind[i] != 3 && g_bgm_kind[i] != 4) {   /* DIA 75u3: filme (4) fica fora */
+            uint32_t w3 = (size > 0x10u) ? _v75_be(ls + 0xCu) : 0u;
+            uint32_t g0 = (size > 0xD4u) ? _v75_be(ls + 0xD0u) : 0u;
+            uint32_t g1 = (size > 0x1D4u) ? _v75_be(ls + 0x1D0u) : 0u;
+            uint32_t r237 = (size > 0x3B8u) ? _v75_be(ls + 0x3B4u) : 0u;
+            uint32_t r318 = (size > 0x4FCu) ? _v75_be(ls + 0x4F8u) : 0u;
+            ps3_voice_maybe_promote(i, w3, g0, g1, r237, r318);
+            /* DIA 75z2: [VOLMON] -- ganhos das bases de voz/desconhecidas de tempos
+             * em tempos (p/ ver o slider do jogo mexendo nos PUTs). */
+            { static unsigned long long _vm_n = 0; ++_vm_n;
+              if ((_vm_n & 1023ull) == 1ull) {
+                  fprintf(stderr, "[VOLMON] n=%llu %08X=%.4f/%.4f kind=%u\n",
+                          _vm_n, g_bgm_base[i], _v75_w2f(g0), _v75_w2f(g1), (unsigned)g_bgm_kind[i]);
+                  fflush(stderr);
+              } }
+            if (g_bgm_kind[i] == 2) {
+                { unsigned long long _nm = GetTickCount64();   /* DIA 75p3 [DUCK]: PUT = a voz esta' no mixer */
+                  if (!g_voice_put_ms[i] || _nm - g_voice_put_ms[i] > g_duck_hold) g_voice_on_ms[i] = _nm;
+                  g_voice_put_ms[i] = _nm; }
+                for (off = 0xD0u; off <= 0x1D0u; off += 0x100u) {
+                    uint8_t* p2;
+                    uint32_t cur, nw;
+                    if (off + 4u > size) continue;
+                    p2 = ls + off;
+                    cur = _v75_be(p2);
+                    /* DIA 75k3 [VOLK3]: o job devolve o comando com ganho 0 a cada tick;
+                     * sem reescrever, a voz (k2) fica muda (regressao do 75d3). Ganho 0
+                     * com eco != 0 -> devolve o ultimo ganho escrito pelo jogo. */
+                    if (cur == 0u) {
+                        uint32_t _lw3 = g_voice_last[i][(off == 0xD0u) ? 0 : 1];
+                        if (!_lw3) {   /* DIA 75u5: slot w3=1 cujo ganho do jogo e' sempre 0 -> ganho alvo da voz (senao ficaria mudo) */
+                            if (i < 0 || i >= 24 || !g_voice_w3p[i]) continue;   /* parada de verdade */
+                            _lw3 = _v75_f2w(g_voice_target); g_voice_last[i][(off == 0xD0u) ? 0 : 1] = _lw3; }
+                        nw = _lw3;
+                        { static unsigned long long _v3 = 0; ++_v3;
+                          if (_v3 <= 8ull || (_v3 & 255ull) == 0ull)
+                              fprintf(stderr, "[VOLK3] PUT ea=%08X +%03X <- %.4f (n=%llu)\n",
+                                      g_bgm_base[i], off, _v75_w2f(nw), _v3); }
+                    } else nw = ps3_voice_scale_word(g_bgm_base[i] + off, cur);
+                    if (nw != cur) {
+                        p2[0] = (uint8_t)(nw >> 24); p2[1] = (uint8_t)(nw >> 16);
+                        p2[2] = (uint8_t)(nw >> 8);  p2[3] = (uint8_t)nw;
+                    }
+                }
+            }
+        }
+        /* DIA 75u5 [LEITO]: o slot 1421A960 NAO e' "narrador": nas cenas 21-22 e' som continuo
+         * (sem buraco de fala) e nas 7-9 sao rajadas a cada 4 s. Ganho = o do PROPRIO JOGO,
+         * sem escala; com 0 no PUT repete o ultimo ganho do jogo; nunca teve ganho = mudo.
+         * Nao dispara o duck; e' abaixado junto com a musica (bgm_gain_now) quando ha fala. */
+        if (g_bgm_kind[i] == 6) {
+            for (off = 0xD0u; off <= 0x1D0u; off += 0x100u) {
+                uint8_t* p; uint32_t cur, nw; float _bf; int _k;
+                if (off + 4u > size) continue;
+                p = ls + off; cur = _v75_be(p); _k = (off == 0xD0u) ? 0 : 1;
+                if (cur != 0u && !bgm_forced_word(i, off, cur)) g_voice_last[i][_k] = cur;   /* ganho novo do jogo vira o eco */
+                if (!g_voice_last[i][_k]) continue;
+                _bf = _v75_w2f(g_voice_last[i][_k]) * bgm_gain_now();
+                nw = _v75_f2w(_bf); g_bgm_forced[i][_k] = nw;
+                p[0] = (uint8_t)(nw >> 24); p[1] = (uint8_t)(nw >> 16); p[2] = (uint8_t)(nw >> 8); p[3] = (uint8_t)nw;
+                { static unsigned long long _b6 = 0; ++_b6;
+                  if (_b6 <= 12ull || (_b6 & 1023ull) == 0ull)
+                      fprintf(stderr, "[BED] slot=%08X +%03X ganho %.4f -> %.4f (n=%llu)\n", ea, off, _v75_w2f(g_voice_last[i][_k]), _bf, _b6); }
+            }
+            return;
+        }
+        /* DIA 75u3 (A4) [MOVIE]: PUT do filme com ganho zero (ou forcado) -> ganho proprio, sem duck */
+        if (g_bgm_kind[i] == 4) {
+            for (off = 0xD0u; off <= 0x1D0u; off += 0x100u) {
+                uint8_t* p; uint32_t cur;
+                if (off + 4u > size) continue;
+                p = ls + off; cur = _v75_be(p);
+                if (cur == g_movie_word) continue;
+                if (cur != 0u && !bgm_forced_word(i, off, cur)) continue;
+                (void)bgm_movie_write(p, ea, off, cur);
+            }
+            return;
+        }
+        if (g_bgm_kind[i] == 2 || g_bgm_kind[i] == 3) return;   /* DIA 75d3 [VOLK2]: idem no PUT do mixer */
+        for (off = 0xD0u; off <= 0x1D0u; off += 0x100u) {
+            uint8_t* p;
+            if (off + 4u > size) continue;
+            p = ls + off;
+            { uint32_t _cur = _v75_be(p);   /* DIA 75u3 (A2): zero "logico" = 0 OU a palavra que o fix forcou (PS3_DUCK_CONT=0 = so' zero, como 75r3) */
+              int _rw = 0;
+              if (_cur != 0u) {
+                  if (g_u3_cont <= 0 || !bgm_forced_word(i, off, _cur)) continue;
+                  _rw = 1; }   /* reescrita FORA do instante do zero: a musica acompanha o duck a cada PUT */
+              /* ganho calibravel, big-endian (dia 75u2; era 1.0f fixo) */
+              uint32_t _gw; float _gf = g_bgm_gain * bgm_gain_now(); memcpy(&_gw, &_gf, 4);
+              if (_rw && _gw == _cur) continue;
+              g_bgm_forced[i][(off == 0xD0u) ? 0 : 1] = _gw;
+              p[0] = (uint8_t)(_gw >> 24); p[1] = (uint8_t)(_gw >> 16);
+              p[2] = (uint8_t)(_gw >> 8);  p[3] = (uint8_t)_gw;
+              if (_rw) { float _dl = _gf - _v75_w2f(_cur); if (_dl < 0.0f) _dl = -_dl;   /* DIA 75u4 (C): com a rampa o valor muda a cada tick; loga so degrau >= 0.02 e conta so o que loga */
+                if (off == 0xD0u && _dl >= 0.02f && g_bgm_rewr < (unsigned long long)g_u3_logmax && ++g_bgm_rewr)
+                    fprintf(stderr, "[DUCK] reescreve slot=%08X ganho %.4f -> %.4f (n=%llu)\n",
+                            ea, _v75_w2f(_cur), _gf, g_bgm_rewr);
+                continue; } }
+            g_bgm_fixed++;
+            if (g_bgm_fixed <= 24ull || (g_bgm_fixed & (g_bgm_fixed - 1)) == 0ull) {
+                fprintf(stderr, "[bgmfix] PUT ea=%08X ganho +%03X <- %.2f (n=%llu)\n",
+                        ea, off, g_bgm_gain, g_bgm_fixed);
+                fflush(stderr);
+            }
+        }
+        return;
+    }
+}
+
+extern "C" void ps3_bgm_block_done(uint32_t dst, uint32_t len)
+{
+    int i;
+    uint32_t off;
+    if (!g_bgm_n || !vm_base) return;
+    for (i = 0; i < g_bgm_n; i++) {
+        uint32_t b = g_bgm_base[i];
+        uint32_t e = b + g_bgm_sz[i];
+        if (dst + len <= b || dst >= e) continue;
+        if (g_bgm_kind[i] == 6) continue;   /* DIA 75u5: o leito nao passa pelo fix em bloco */
+        if (g_bgm_kind[i] == 3) continue;   /* DIA 75k3 [VOLK3]: k2 volta a ser tratado (com eco) */
+        /* DIA 75u3 (A4) [MOVIE]: copia em bloco que cobriu o ganho de um filme com zero -> ganho proprio */
+        if (g_bgm_kind[i] == 4) {
+            for (off = 0xD0u; off <= 0x1D0u; off += 0x100u) {
+                uint32_t a = b + off, cur; uint8_t* p;
+                if (a < dst || a + 4u > dst + len) continue;
+                p = vm_base + a; cur = _v75_be(p);
+                if (cur == g_movie_word) continue;
+                if (cur != 0u && !bgm_forced_word(i, off, cur)) continue;
+                (void)bgm_movie_write(p, a, off, cur);
+            }
+            continue;
+        }
+        for (off = 0xD0u; off <= 0x1D0u; off += 0x100u) {
+            uint32_t a = b + off;
+            uint32_t cur;
+            uint8_t* p;
+            uint8_t um[4];   /* ganho calibravel, big-endian (dia 75u2) */
+            { uint32_t _gw; { float _gf = g_bgm_gain * bgm_gain_now(); memcpy(&_gw, &_gf, 4); }
+              um[0] = (uint8_t)(_gw >> 24); um[1] = (uint8_t)(_gw >> 16);
+              um[2] = (uint8_t)(_gw >> 8);  um[3] = (uint8_t)_gw; }
+            if (a < dst || a + 4u > dst + len) continue;
+            p = vm_base + a;
+            cur = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+            if (cur != 0u && (g_u3_cont <= 0 || !bgm_forced_word(i, off, cur))) {   /* DIA 75u3 (A2): palavra forcada = zero logico */
+                /* DIA 75y2: camada de voz ja' com ganho -> escalar para o alvo */
+                uint32_t nw = ps3_voice_scale_word(a, cur);
+                if (nw != cur) {
+                    p[0] = (uint8_t)(nw >> 24); p[1] = (uint8_t)(nw >> 16);
+                    p[2] = (uint8_t)(nw >> 8);  p[3] = (uint8_t)nw;
+                }
+                continue;
+            }
+            /* DIA 75k3 [VOLK3]: voz com ganho 0 e eco != 0 -> devolve o eco
+             * (parada de verdade = eco 0: segue sem tocar). */
+            if (g_bgm_kind[i] == 2) {
+                uint32_t _lw3 = g_voice_last[i][(off == 0xD0u) ? 0 : 1];
+                if (!_lw3) {   /* DIA 75u5: idem na copia em bloco */
+                    if (i < 0 || i >= 24 || !g_voice_w3p[i]) continue;
+                    _lw3 = _v75_f2w(g_voice_target); g_voice_last[i][(off == 0xD0u) ? 0 : 1] = _lw3; }
+                p[0] = (uint8_t)(_lw3 >> 24); p[1] = (uint8_t)(_lw3 >> 16);
+                p[2] = (uint8_t)(_lw3 >> 8);  p[3] = (uint8_t)_lw3;
+                continue;
+            }
+            memcpy(p, um, 4);
+            g_bgm_forced[i][(off == 0xD0u) ? 0 : 1] = ((uint32_t)um[0] << 24) | ((uint32_t)um[1] << 16) | ((uint32_t)um[2] << 8) | (uint32_t)um[3];   /* DIA 75u3 */
+            g_bgm_fixed++;
+            if (g_bgm_fixed <= 24ull || (g_bgm_fixed & (g_bgm_fixed - 1ull)) == 0ull) {
+                fprintf(stderr, "[bgmfix] bloco dst=%08X len=%u: ganho %08X <- %.2f (n=%llu)\n",
+                        dst, len, a, g_bgm_gain, g_bgm_fixed);
+                fflush(stderr);
+            }
+        }
+    }
+}
+
 /* See the note on the forward declaration above ppu_stwcx32. */
 extern "C" void ppu_ww_note_atomic(uint32_t ea, uint32_t val, int width, void* ra)
 {
@@ -2276,7 +3283,54 @@ void vm_write8 (uint64_t a, uint8_t  v) { barrier_watch_hit((uint32_t)a, v, 1, _
     VM_WRITE_COH(a, &v, 1); }
 void vm_write16(uint64_t a, uint16_t v) { barrier_watch_hit((uint32_t)a, v, 2, __builtin_return_address(0)); if (vm_oob((uint32_t)a,2) || vm_null_store((uint32_t)a, v, 2, __builtin_return_address(0))) return;
     v = __builtin_bswap16(v); VM_WRITE_COH(a, &v, 2); }
-void vm_write32(uint64_t a, uint32_t v) { barrier_watch_hit((uint32_t)a, v, 4, __builtin_return_address(0)); if (vm_oob((uint32_t)a,4) || vm_null_store((uint32_t)a, v, 4, __builtin_return_address(0))) return;
+void vm_write32(uint64_t a, uint32_t v) { if (g_lw_on > 0) g_loopwatch.n_vmwrite++; barrier_watch_hit((uint32_t)a, v, 4, __builtin_return_address(0));
+    /* FIX dia 74m: troca o ganho zero da BGM nos comandos de mix (ver acima). */
+    if (g_bgm_fix == 0) { const char *_be = getenv("PS3_BGM_FIX"); g_bgm_fix = _be ? 1 : -1;
+        if (g_bgm_fix > 0 && g_bgm_n == 0) {
+            /* dia 74n: o bloco e' escrito UMA vez quando a voz nasce, ANTES do 1o GET
+             * do mixer -- a tabela de bases aprendida dos GETs chega tarde. Semeia as
+             * bases conhecidas (estaveis entre boots); as demais continuam aprendendo. */
+            static const uint32_t _sb[12] = { 0x141AEEE0u, 0x141C4760u, 0x141D9FE0u, 0x141EF860u,
+                0x142050E0u, 0x1421A960u, 0x142301E0u, 0x1611F3A0u, 0x158BFE40u, 0x1611BBA0u, 0x1611FBA0u, 0x13D741D0u };   /* DIA 75u3: + 2 filmes USM + o global */
+            int _si;
+            for (_si = 0; _si < 12; _si++) ps3_bgm_base_add(_sb[_si], 1584u);
+            ps3_bgm_kind_seed();   /* DIA 75y2: tipos das bases semeadas */
+            fprintf(stderr, "[bgmfix] bases semeadas: %d (o resto aprende dos GETs)\n", g_bgm_n);
+            fflush(stderr);
+        } }
+    if (g_bgm_fix > 0 && v == 0) { uint32_t _ea = (uint32_t)a;
+        if (_ea >= g_bgm_lo && _ea < g_bgm_hi) {
+            uint32_t _v0 = v;
+            v = ps3_bgm_fix_word(_ea, v);
+            /* dia 75u2: QUEM grava o 0.0 da BGM -- com o guest-fn da escrita
+             * da' para abrir a funcao do lift e achar por que o ganho sai
+             * zero (o controle de volume do jogo depende disso). */
+            if (v != _v0) {
+                static unsigned long long _wf = 0; ++_wf;
+                extern uint32_t ppu_prof_resolve_host(void*);
+                if (_wf <= 16ull || (_wf & (_wf - 1ull)) == 0ull)
+                    fprintf(stderr, "[bgmfix] escritor guest-fn=0x%08X ea=%08X n=%llu\n",
+                            ppu_prof_resolve_host(__builtin_return_address(0)), _ea, _wf);
+            }
+        } }
+    /* [F64W] VENENO 1.0f (dia 64; doc: ferramentas/patch_dia64.md): achar
+     * o ESCRITOR do 0x3F800000 nos nodes da pool h0 -- o [F60L] do boot
+     * 220 viu head=1.0f em 6 objetos 13000xxx (o objeto nasce sao pelo
+     * ctor func_00300210; o poison entra durante a vida) e o [F60T]
+     * (func_00C2E020/func_00C2E100) segue mudo. Report capado do site
+     * (guest-fn via ppu_prof_resolve_host do ra HOST, mesmo mecanismo do
+     * [GUARD] WRITE). Custo: 2 comparacoes por write. Contador 64-bit
+     * (licao do dia 59). */
+    if (v == 0x3F800000u && (uint32_t)a >= 0x13000000u && (uint32_t)a < 0x13010000u) {
+        static unsigned long long _f64w_n = 0; ++_f64w_n;
+        if (_f64w_n <= 64ull || (_f64w_n % 1000000ull) == 0) {
+            extern uint32_t ppu_prof_resolve_host(void*);
+            fprintf(stderr, "[F64W] 1.0f -> 0x%08X guest-fn=0x%08X n=%llu\n",
+                    (uint32_t)a, ppu_prof_resolve_host(__builtin_return_address(0)), _f64w_n);
+            fflush(stderr);
+        }
+    }
+ if (vm_oob((uint32_t)a,4) || vm_null_store((uint32_t)a, v, 4, __builtin_return_address(0))) return;
 #ifdef _WIN32
     /* PT restore: a full-word store of a valid pointer (high byte set) to a
      * previously-truncated slot clears the record (that truncation was transient). */
@@ -2302,6 +3356,20 @@ void vm_write64(uint64_t a, uint64_t v) {
      * 8-byte store still shows up when only its low or high word is watched. */
     barrier_watch_hit((uint32_t)a,     (uint32_t)(v >> 32), 4, __builtin_return_address(0));
     barrier_watch_hit((uint32_t)a + 4, (uint32_t)v,         4, __builtin_return_address(0));
+    /* FIX dia 74m: ganho zero da BGM em stores de 8 B (par de floats). */
+    if (g_bgm_fix == 0) { const char *_be = getenv("PS3_BGM_FIX"); g_bgm_fix = _be ? 1 : -1;
+        if (g_bgm_fix > 0 && g_bgm_n == 0) {   /* dia 74n: mesmo semeio do vm_write32 */
+            static const uint32_t _sb2[12] = { 0x141AEEE0u, 0x141C4760u, 0x141D9FE0u, 0x141EF860u,
+                0x142050E0u, 0x1421A960u, 0x142301E0u, 0x1611F3A0u, 0x158BFE40u, 0x1611BBA0u, 0x1611FBA0u, 0x13D741D0u };   /* DIA 75u3: + 2 filmes USM + o global */
+            int _si2;
+            for (_si2 = 0; _si2 < 12; _si2++) ps3_bgm_base_add(_sb2[_si2], 1584u);
+        } }
+    if (g_bgm_fix > 0) { uint32_t _ea = (uint32_t)a;
+        if (_ea >= g_bgm_lo && _ea < g_bgm_hi && (_ea & 7u) == 0u) {
+            uint32_t _hi = (uint32_t)(v >> 32), _lo = (uint32_t)v;
+            _hi = ps3_bgm_fix_word(_ea, _hi);
+            _lo = ps3_bgm_fix_word(_ea + 4u, _lo);
+            v = ((uint64_t)_hi << 32) | _lo; } }
     if (vm_oob((uint32_t)a,8) || vm_null_store((uint32_t)a, (uint32_t)(v >> 32), 8, __builtin_return_address(0))) return;
     v = __builtin_bswap64(v); VM_WRITE_COH(a, &v, 8); }
 }
@@ -2340,6 +3408,11 @@ extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*) = nullptr;
 /* Per-thread active guest context, for the crash handler to report the guest PC
  * (ctx->pc, updated by lifted code at block boundaries) of a host AV. */
 extern "C" PPU_THREAD_LOCAL ppu_context* g_active_ctx = nullptr;
+
+/* DIA 58: bloco de observacao do laco (ppu_loopwatch.h), lido por fora
+ * pelo amostrador externo. Zero-init (.bss); magic setado no 1o uso. */
+extern "C" ppu_loopwatch_t g_loopwatch = {};   /* DEFINICAO (zero-init, .bss); o header so declara */
+extern "C" int g_lw_on = -1;
 
 /* Caller LR of the guest function currently in an HLE call (for HLE-side
  * diagnostics: pin which lifted function invoked us). 0 if none. */
@@ -2431,7 +3504,17 @@ static uint32_t ppu_prof_resolve_host_slow(void* ra)
     uint32_t lo = 0, hi = g_inv_n;
     while (lo < hi) { uint32_t mid = (lo + hi) / 2;
         if (g_inv[mid].host <= ra) lo = mid + 1; else hi = mid; }
-    return lo ? g_inv[lo - 1].guest : 0;
+    if (!lo) return 0;
+    /* guarda de faixa (THRDUMP): um Rip fora das funcoes registradas (codigo
+     * do OS/DLL, abaixo da primeira funcao) NAO pode virar a ultima funcao --
+     * devolve 0 se o ra esta' mais longe que 64 KB do inicio da funcao
+     * encontrada. Dentro do lift as funcoes se encostam; um gap grande e' OS. */
+    {
+        const char* fn = (const char*)g_inv[lo - 1].host;
+        const char* rp = (const char*)ra;
+        if (rp - fn > 0x10000) return 0;
+    }
+    return g_inv[lo - 1].guest;
 }
 
 static ppu_fn ppu_lookup(uint32_t a);
@@ -2879,9 +3962,71 @@ extern "C" void ps3_indirect_call(ppu_context* ctx)
     }
 }
 
+/* FIX dia 57 (doc: ferramentas/patch_dia57.md): a guarda do CRT do dia 56 agora
+ * em UM lugar so e cobrindo os TRES caminhos de entrada no codigo do guest:
+ * "icall" = despacho de chamada indireta do lift (ps3_indirect_call_impl, onde a
+ * guarda nasceu), "gcall" e "gcallct" = callbacks HLE -> guest (ppu_guest_call e
+ * ppu_guest_call_ct_checked), que no dia 56 ficaram descobertos. Alvo no bloco de
+ * startup (0x0028D5DC..0x0028DE7C) VINDO DE FORA dele nunca e legitimo: retorna 1
+ * (o chamador bloqueia como no caso NULL) e loga. ctx == NULL nos callbacks (o
+ * ctx de la e o do host, sem lr do guest: vale sempre como "de fora").
+ * PS3_CRT_GUARD=0 desliga. */
+static int ppu_crt_guard(const char* via, ppu_context* ctx, uint32_t addr)
+{
+    static int _cg = -1;
+    if (_cg < 0) { const char* e = getenv("PS3_CRT_GUARD"); _cg = (e && e[0] == '0' && !e[1]) ? 0 : 1; }
+    if (!_cg || addr < 0x0028D5DCu || addr >= 0x0028DE7Cu) return 0;
+    int _from_crt = 0;
+    uint32_t _lr = 0;
+    if (ctx) { _lr = (uint32_t)ctx->lr; _from_crt = (_lr >= 0x0028D5DCu && _lr < 0x0028DE7Cu); }
+    static unsigned _n56 = 0; ++_n56;
+    if (_n56 <= 24 || (_n56 % 65536u) == 0) {
+        if (ctx) {
+            char _who[64]; ppu_guest_caller(_who, sizeof _who);
+            uint32_t _opd = (uint32_t)ctx->gpr[12];
+            /* opd[0] so se o ponteiro estiver na RAM do guest (deref puro) */
+            uint32_t _o0 = (_opd >= 0x10000u && _opd < 0x0FF00000u && vm_base)
+                         ? __builtin_bswap32(*(volatile uint32_t*)(vm_base + _opd)) : 0;
+            fprintf(stderr, "[FL56] CRT-GUARD %s via=%s target=%08X from=%s lr=%08X sp=%08X r3=%08X r4=%08X "
+                    "r9=%08X r10=%08X r11=%08X r12(opd)=%08X opd[0]=%08X tid=%llu n=%u\n",
+                    _from_crt ? "PASS(crt)" : "BLOQUEADO", via, addr, _who, _lr,
+                    (uint32_t)ctx->gpr[1], (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4],
+                    (uint32_t)ctx->gpr[9], (uint32_t)ctx->gpr[10], (uint32_t)ctx->gpr[11], _opd, _o0,
+                    (unsigned long long)ctx->thread_id, _n56);
+            if (!_from_crt && _n56 <= 3) ppu_dump_guest_stack(ctx, "FL56c");
+        } else {
+            fprintf(stderr, "[FL56] CRT-GUARD BLOQUEADO via=%s target=%08X from=host-callback n=%u\n",
+                    via, addr, _n56);
+        }
+        fflush(stderr);
+    }
+    return !_from_crt;
+}
+
 static void ps3_indirect_call_impl(ppu_context* ctx)
 {
     g_active_ctx = ctx;
+    /* FIX dia 69 (doc: ferramentas/patch_dia69.md): [F69D] medidor da profundidade da
+     * pilha do HOST. No Windows o convidado roda na thread main (1 MB ate
+     * o dia 68) e cada nivel de recursao do guest custa ~3,5 KB de pilha do
+     * host (o quadro fixo desta funcao + o da funcao liftada); o boot 225
+     * morreu com STATUS_STACK_OVERFLOW em ~279 niveis. Loga quando o rsp cai
+     * 64 KB abaixo do minimo ja visto NA THREAD (so desce: nunca loga por a
+     * pilha voltar a subir). */
+    { static PPU_THREAD_LOCAL unsigned long long f69_min = 0;
+      unsigned long long f69_sp = (unsigned long long)(ULONG_PTR)&f69_sp;
+      if (f69_min == 0 || (f69_sp < f69_min && f69_min - f69_sp >= 0x10000ull)) {
+          ULONG_PTR f69_lo = 0, f69_hi = 0;
+          GetCurrentThreadStackLimits(&f69_lo, &f69_hi);
+          f69_min = f69_sp;
+          fprintf(stderr, "[F69D] stack-depth tid=%u kb=%llu tamanho=%llu lr=%08X ctr=%08X\n",
+                  (unsigned)ctx->thread_id,
+                  (unsigned long long)((f69_hi - (ULONG_PTR)f69_sp) / 1024),
+                  (unsigned long long)((f69_hi - f69_lo) / 1024),
+                  (unsigned)(uint32_t)(ctx->lr & 0xFFFFFFFFu),
+                  (unsigned)(uint32_t)(ctx->ctr & 0xFFFFFFFFu));
+          fflush(stderr);
+      } }
     /* BCTRL_RING=1: keep the last N indirect-call targets per thread, and let
      * anything that can name a moment dump them. A render path built out of
      * function pointers and vtables -- a scene graph -- cannot be mapped from
@@ -3118,6 +4263,21 @@ static void ps3_indirect_call_impl(ppu_context* ctx)
         }
     }
 
+    /* FIX dia 56 (doc: ferramentas/patch_dia56.md): [FL56] CRT-GUARD. O bloco
+     * de startup do executavel (0x0028D5DC..0x0028DE7C: entry _start=0x0028D8C8,
+     * __crt0=0x0028D9EC, atexit 0x0028DBC0..0x0028DCCC, init de memoria
+     * func_0028DD38, term func_0028DE28) roda UMA vez por processo e so e
+     * alcancado pelo loader (que chama o entry direto, nao por aqui) ou por ele
+     * mesmo. No boot 210, ~34 s depois do filme demo, um functor que percorre
+     * objetos ja liberados chamou um OPD de lixo que apontava para o entry: o CRT
+     * reexecutou com os registradores do laco (argc=0x7F454C42, argv=0x0FEFF0D0),
+     * o laco de copia do argv escreveu [endereco]=[endereco+4] pela memoria
+     * inteira, o init leu size=0 -> sys_memory_allocate(0) -> assert -> exit(1)
+     * na thread principal. Chamada indireta que VEM de fora do bloco e MIRA nele
+     * nunca e legitima: bloqueia (r3 intacto, como o caso NULL) e loga.
+     * PS3_CRT_GUARD=0 desliga. */
+    /* dia 57: a logica foi para ppu_crt_guard (mesma condicao e mesmo log, mais via=). */
+    { if (ppu_crt_guard("icall", ctx, addr)) return; }
     /* SPURS trace: log calls into libsre's cellSpurs export range so we can
      * identify the instance-init function (called with &spurs = 0x40009D00) and
      * confirm libsre receives the correct struct pointer. Env SPURS_TRACE. */
@@ -3187,6 +4347,7 @@ static void ps3_indirect_call_impl(ppu_context* ctx)
         static int _tf=-1; if(_tf<0)_tf=getenv("PPU_TOCFIX")?1:0;
         if (g_vcall_sp < 128) g_vcall_stk[g_vcall_sp] = addr;
         g_vcall_sp++;
+        lw_hit_target(ctx, addr);   /* DIA 58: contadores/anel do laco (PS3_LOOPWATCH) */
         fn(ctx);
         while (g_trampoline_fn) {
             void (*tf)(void*) = g_trampoline_fn;
@@ -3620,6 +4781,18 @@ extern "C" void lv2_syscall(ppu_context* ctx)
             if (n < 20) { fprintf(stderr, "[tty] suspicious len=%u (buf=0x%08X) clamped\n", len, buf); n++; }
             wlen = 0x4000u;
         }
+        /* [FL62b] TTY NULL BUF (doc: ferramentas/patch_dia62.md): tty_write
+         * com buf==NULL (a assercao do jogo imprime a mensagem com buf=0;
+         * boot 218: len=329856, clampado a 0x4000) fazia o loop de copia
+         * abaixo ler a pagina nula INTEIRA byte a byte = 16384 null-reads de
+         * um unico ra HOST (o byte-scan do 218; guest-fn=0x00503748 era so o
+         * nome do extent HOST do loop). Sem buffer nao ha o que imprimir:
+         * reporta escrito=0 e retorna. */
+        if (!buf) {
+            if (pwl) vm_write32(pwl, 0);
+            ctx->gpr[3] = 0;
+            return;
+        }
         /* Collapse a repeating line. A title that logs an error from inside a
          * retry loop prints it thousands of times a second, and every one of
          * those is an unbuffered fwrite+fflush on the guest thread -- our
@@ -3940,6 +5113,7 @@ extern "C" uint32_t ppu_load_elf(const char* path)
      * itself clobbers -- and a .bss-zeroing loop with wrong bounds wipes
      * INITIALISED data before the first syscall ever happens. Guarding from
      * load time covers that window; the later arm is a no-op once armed. */
+    ppu_guard_schedule();   /* DIA 71 ([F71G]): ler a agenda ANTES do armamento (com PPU_GUARD_SCHED ele deixa de ser imediato) */
     { const char* ge = getenv("PPU_GUARD_EA");
       if (ge && *ge) ppu_guard_page((uint32_t)strtoul(ge, 0, 16)); }
 
@@ -4251,6 +5425,8 @@ extern "C" uint64_t ppu_guest_call(uint32_t opd_addr,
                 opd_addr, code, vm_read32(opd_addr), vm_read32(opd_addr + 4),
                 vm_read32(opd_addr + 8), vm_read32(opd_addr + 12));
         return 0; }
+    /* dia 57: [FL56] CRT-GUARD tambem nos callbacks HLE -> guest. */
+    if (ppu_crt_guard("gcall", nullptr, code)) return 0;
 
     ppu_context ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -4305,6 +5481,8 @@ extern "C" int ppu_guest_call_ct_checked(uint32_t code, uint32_t toc,
     if (!code) return 0;
     ppu_fn fn = ppu_lookup(code);
     if (!fn) { fprintf(stderr, "[ppu] guest_call_ct: code 0x%08X not registered\n", code); return 0; }
+    /* dia 57: [FL56] CRT-GUARD tambem nos callbacks HLE -> guest. */
+    if (ppu_crt_guard("gcallct", nullptr, code)) return 0;
 
     ppu_context ctx;
     memset(&ctx, 0, sizeof(ctx));

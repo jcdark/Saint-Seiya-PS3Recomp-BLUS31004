@@ -16,6 +16,7 @@
 #define SPU_DMA_H
 
 #include "spu_context.h"
+#include "spu_jobx.h"   /* dia 74l: rastro por execucao do mix final */
 #include "../../include/ps3emu/log_first.h"
 #include "spu_coherency.h"
 #include <stdint.h>
@@ -29,6 +30,11 @@
 extern "C" {
 #endif
 
+/* FIX dia 74m (PS3_BGM_FIX): bases dos comandos de mix para a troca do ganho
+ * zero da BGM (implementada em ppu_loader.cpp). */
+extern int g_bgm_fix;
+void ps3_bgm_base_add(uint32_t ea, uint32_t sz);
+void ps3_bgm_fix_ls_block(uint32_t ea, uint8_t* ls, uint32_t size);
 extern uint8_t* vm_base;
 
 /* Guard against a guest DMA whose effective address lands in reserved-but-
@@ -284,6 +290,295 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                 fprintf(stderr, "[dma-range] %.0f B/s put, %.0f B/s get\n",
                         s_put * 1000.0 / (now - s_t0), s_get * 1000.0 / (now - s_t0));
                 s_put = s_get = 0; s_t0 = now; } } } }
+    /* FIX dia 74d (PS3_JOB_DMA=<ids, ex. "1,2">): rastro dos DMA dos jobs de
+     * audio do CRI Atom. Toda transferencia (comum ou elemento de lista) passa
+     * por aqui. Para as imagens pedidas, cada (comando, lsa, ea, tamanho)
+     * distinto sai UMA vez ao aparecer (ate' 400 por imagem), com o pico float
+     * plausivel e o pico int16 do bloco movido (no LS, para PUT; na origem, para
+     * GET) -- mostra de onde o mix final le, para onde o decoder escreve e se o
+     * que passa ali e' sinal. Custo zero sem a variavel. */
+    { static int _jd_on = 0, _jd_cnt = 0, _jd_id[16], _jd_n[16]; static uint32_t _jd_k[16][400][4];
+      if (!_jd_on) { const char *_e = getenv("PS3_JOB_DMA"); _jd_on = 1;
+          if (_e) { const char *_p = _e;
+              while (*_p && _jd_cnt < 16) { char *_nx; long _v = strtol(_p, &_nx, 10);
+                  if (_nx == _p) break; _jd_id[_jd_cnt++] = (int)_v; _p = _nx; if (*_p == ',') _p++; else break; } } }
+      if (_jd_on == 1 && _jd_cnt > 0 && vm_base && (mfc_is_put(cmd) || mfc_is_get(cmd))) {
+          int _slot = -1;
+          for (int _i = 0; _i < _jd_cnt; _i++) if (_jd_id[_i] == spu->image_id) { _slot = _i; break; }
+          if (_slot >= 0) {
+              uint32_t _cmd = cmd & 0xFFFFu, _ls = lsa & SPU_LS_MASK, _ea = (uint32_t)ea;
+              int _seen = 0;
+              for (int _i = 0; _i < _jd_n[_slot]; _i++)
+                  if (_jd_k[_slot][_i][0] == _cmd && _jd_k[_slot][_i][1] == _ls && _jd_k[_slot][_i][2] == _ea && _jd_k[_slot][_i][3] == size) { _seen = 1; break; }
+              if (!_seen && _jd_n[_slot] < 400) {
+                  int _i = _jd_n[_slot]++;
+                  _jd_k[_slot][_i][0] = _cmd; _jd_k[_slot][_i][1] = _ls; _jd_k[_slot][_i][2] = _ea; _jd_k[_slot][_i][3] = size;
+                  uint32_t _pf = 0; int _pi = 0;
+                  uint32_t _sz = size < 0x20000u ? size : 0x20000u;
+                  const uint8_t* _p = 0;
+                  if (mfc_is_put(cmd)) {
+                      if (_ls < SPU_LS_SIZE) { _p = spu->ls + _ls; if (_ls + _sz > SPU_LS_SIZE) _sz = SPU_LS_SIZE - _ls; }
+                  } else if (_ea < 0x20000000u) {
+                      _p = vm_base + _ea;
+                  }
+                  if (_p) for (uint32_t _q = 0; _q + 4u <= _sz; _q += 4u) {
+                      uint32_t _w = ((uint32_t)_p[_q] << 24) | ((uint32_t)_p[_q + 1] << 16) | ((uint32_t)_p[_q + 2] << 8) | _p[_q + 3];
+                      uint32_t _a = _w & 0x7FFFFFFFu;   /* modulo do float, por bits */
+                      if (_a > 0x30000000u && _a < 0x4A000000u && _a > _pf) _pf = _a;
+                      int _h0 = (int)(int16_t)(_w >> 16), _h1 = (int)(int16_t)_w;
+                      if (_h1 < 0) _h1 = -_h1; if (_h0 < 0) _h0 = -_h0;
+                      if (_h0 > _pi) _pi = _h0; if (_h1 > _pi) _pi = _h1;
+                  }
+                  float _fv = 0.0f; memcpy(&_fv, &_pf, 4);
+                  fprintf(stderr, "[jobdma] img=%d %s cmd=%02X ls=%05X ea=%08X sz=%u f=%.4g i16=%d\n",
+                          spu->image_id, mfc_is_put(cmd) ? "PUT" : "GET", _cmd, _ls, _ea, size, (double)_fv, _pi);
+              }
+          }
+      }
+    }
+    /* FIX dia 74f (PS3_JOB_DMA_DUMP=1): despejo do COMANDO DE MIX (GET de 1584 B
+     * do mix final), da STRUCT de cada voz de streaming (no = handle - 0x130, onde
+     * o decoder escreve 1536 B) e do pico int16 que o decoder escreve por handle.
+     * So' nas imagens 1 (decoder) e 2 (mix final); comando e voz a cada 10 s, pico
+     * por handle a cada 2 s. Custo zero sem a variavel. */
+    { static int _jdd_on = 0; static unsigned long long _jdd_tcmd, _jdd_th;
+      static uint32_t _jdd_no[64]; static unsigned long long _jdd_tno[64]; static int _jdd_nno = 0;
+      static uint32_t _jdd_h[520]; static unsigned _jdd_hn[520]; static int _jdd_hpk[520]; static int _jdd_nh = 0;
+      extern unsigned long long ps3_ms_now(void);
+      if (!_jdd_on) _jdd_on = getenv("PS3_JOB_DMA_DUMP") ? 1 : -1;
+      if (_jdd_on > 0 && vm_base) {
+          unsigned long long _ms = ps3_ms_now();
+          if (mfc_is_get(cmd) && spu->image_id == 2 && size == 1584u && (uint32_t)ea < 0x20000000u) {
+              /* despejo por ENDERECO (o comando de config e a lista de vozes sao
+               * dois blocos de 1584 B lidos a cada tick) */
+              static uint32_t _ce[16]; static unsigned long long _ct[16]; static int _nc = 0;
+              int _i = 0;
+              while (_i < _nc && _ce[_i] != (uint32_t)ea) _i++;
+              if (_i == _nc && _nc < 16) _ce[_nc++] = (uint32_t)ea;
+              if (_i < 16 && _ms - _ct[_i] >= 10000u) {
+              _ct[_i] = _ms;
+              fprintf(stderr, "[jobdmad] t=%llus cmd ea=%08X\n", _ms / 1000u, (uint32_t)ea);
+              for (uint32_t _q = 0; _q < 400u; _q += 16u) {
+                  fprintf(stderr, "  +%03X:", _q * 4u);
+                  for (uint32_t _k = 0; _k < 16u; _k++) {
+                      const uint8_t* _p = vm_base + (uint32_t)ea + (_q + _k) * 4u;
+                      fprintf(stderr, " %02X%02X%02X%02X", _p[0], _p[1], _p[2], _p[3]); }
+                  fprintf(stderr, "\n"); }
+              fflush(stderr);
+              }
+          }
+          /* campos pequenos das vozes que o mix final le (por endereco: 1a vez e a cada 30 s) */
+          if (mfc_is_get(cmd) && spu->image_id == 2 && size <= 32u && (uint32_t)ea < 0x20000000u) {
+              static uint32_t _se[256]; static unsigned long long _st[256]; static int _ns = 0;
+              int _i = 0;
+              while (_i < _ns && _se[_i] != (uint32_t)ea) _i++;
+              if (_i == _ns && _ns < 256) _se[_ns++] = (uint32_t)ea;
+              if (_i < 256 && _ms - _st[_i] >= 30000u) {
+                  _st[_i] = _ms;
+                  fprintf(stderr, "[jobdmad] t=%llus campo ea=%08X sz=%u:", _ms / 1000u, (uint32_t)ea, size);
+                  for (uint32_t _k = 0; _k < size / 4u && _k < 8u; _k++) {
+                      const uint8_t* _p = vm_base + (uint32_t)ea + _k * 4u;
+                      fprintf(stderr, " %02X%02X%02X%02X", _p[0], _p[1], _p[2], _p[3]); }
+                  fprintf(stderr, "\n"); fflush(stderr);
+              }
+          }
+          if (mfc_is_get(cmd) && spu->image_id == 1 && size == 80u && (uint32_t)ea < 0x20000000u) {
+              static uint32_t _mb[24]; static unsigned long long _tmb[24]; static int _nmb = 0;
+              int _i = 0;
+              while (_i < _nmb && _mb[_i] != (uint32_t)ea) _i++;
+              if (_i == _nmb && _nmb < 24) _mb[_nmb++] = (uint32_t)ea;
+              if (_i < 24 && _ms - _tmb[_i] >= 10000u) {
+                  _tmb[_i] = _ms;
+                  fprintf(stderr, "[jobdmad] t=%llus mailbox ea=%08X:", _ms / 1000u, (uint32_t)ea);
+                  for (uint32_t _k = 0; _k < 20u; _k++) {
+                      const uint8_t* _p = vm_base + (uint32_t)ea + _k * 4u;
+                      fprintf(stderr, " %02X%02X%02X%02X", _p[0], _p[1], _p[2], _p[3]);
+                      if ((_k & 7u) == 7u) fprintf(stderr, "\n   "); }
+                  fprintf(stderr, "\n"); fflush(stderr);
+              }
+          }
+          if (mfc_is_put(cmd) && spu->image_id == 1 && size == 1536u) {
+              uint32_t _ea = (uint32_t)ea, _nn = _ea - 0x130u, _ls = lsa & SPU_LS_MASK;
+              int _pk = 0;
+              for (uint32_t _q = 0; _q + 1u < size && _ls + _q + 1u < SPU_LS_SIZE; _q += 2u) {
+                  int _h = (int)(int16_t)(((uint32_t)spu->ls[_ls + _q] << 8) | spu->ls[_ls + _q + 1]);
+                  if (_h < 0) _h = -_h;
+                  if (_h > _pk) _pk = _h;
+              }
+              int _i = 0;
+              while (_i < _jdd_nh && _jdd_h[_i] != _ea) _i++;
+              if (_i == _jdd_nh && _jdd_nh < 520) _jdd_h[_jdd_nh++] = _ea;
+              if (_i < 520) { _jdd_hn[_i]++; if (_pk > _jdd_hpk[_i]) _jdd_hpk[_i] = _pk; }
+              int _j = 0;
+              while (_j < _jdd_nno && _jdd_no[_j] != _nn) _j++;
+              if (_j == _jdd_nno && _jdd_nno < 64) { _jdd_no[_jdd_nno++] = _nn; _jdd_tno[_j] = 0; }
+              if (_j < 64 && _nn >= 0x10000u && _ms - _jdd_tno[_j] >= 10000u) {
+                  _jdd_tno[_j] = _ms;
+                  fprintf(stderr, "[jobdmad] t=%llus no=%08X pk=%d pcm:", _ms / 1000u, _nn, _pk);
+                  for (uint32_t _k = 0; _k + 3u < size && _k < 16u; _k += 4u)
+                      fprintf(stderr, " %02X%02X%02X%02X", spu->ls[_ls + _k], spu->ls[_ls + _k + 1], spu->ls[_ls + _k + 2], spu->ls[_ls + _k + 3]);
+                  fprintf(stderr, "\n");
+                  for (uint32_t _q = 0; _q < 0x180u; _q += 64u) {
+                      fprintf(stderr, "  +%03X:", _q);
+                      for (uint32_t _k = 0; _k < 16u; _k++) {
+                          const uint8_t* _p = vm_base + _nn + _q + _k * 4u;
+                          fprintf(stderr, " %02X%02X%02X%02X", _p[0], _p[1], _p[2], _p[3]); }
+                      fprintf(stderr, "\n"); }
+                  fflush(stderr);
+              }
+              if (_ms - _jdd_th >= 2000u) {
+                  _jdd_th = _ms;
+                  for (int _k = 0; _k < _jdd_nh; _k++)
+                      if (_jdd_hn[_k]) fprintf(stderr, "[jobdmad] t=%llus put ea=%08X n=%u pk=%d\n", _ms / 1000u, _jdd_h[_k], _jdd_hn[_k], _jdd_hpk[_k]);
+                  for (int _k = 0; _k < _jdd_nh; _k++) { _jdd_hn[_k] = 0; _jdd_hpk[_k] = 0; }
+              }
+          }
+      }
+    }
+    /* FIX dia 74i (PS3_JOB_DMA_CNT=1): contagem por janela de 2 s das leituras de
+     * dados (sz >= 128) do mix final, por (ea, tamanho), com o pico float (entre
+     * 1e-5 e 1.0) e o pico int16 do bloco lido. Diz se o mixer relê os handles das
+     * vozes de streaming a cada tick e com que sinal. Custo zero sem a variavel. */
+    { static int _jdc_on = 0; static unsigned long long _jdc_t0, _jdc_ts;
+      static uint32_t _jdc_k[512][2]; static unsigned _jdc_n[512]; static uint32_t _jdc_pk[512]; static int _jdc_i16[512]; static int _jdc_m = 0;
+      extern unsigned long long ps3_ms_now(void);
+      if (!_jdc_on) _jdc_on = getenv("PS3_JOB_DMA_CNT") ? 1 : -1;
+      if (_jdc_on > 0 && vm_base && mfc_is_get(cmd) && spu->image_id == 2 && size >= 128u && (uint32_t)ea < 0x20000000u) {
+          unsigned long long _ms = ps3_ms_now();
+          if (!_jdc_t0) { _jdc_t0 = _jdc_ts = _ms; }
+          int _i = 0;
+          while (_i < _jdc_m && !(_jdc_k[_i][0] == (uint32_t)ea && _jdc_k[_i][1] == size)) _i++;
+          if (_i == _jdc_m && _jdc_m < 512) { _jdc_k[_jdc_m][0] = (uint32_t)ea; _jdc_k[_jdc_m][1] = size; _jdc_m++; }
+          if (_i < 512) {
+              _jdc_n[_i]++;
+              uint32_t _sz = size < 0x4000u ? size : 0x4000u;
+              for (uint32_t _q = 0; _q + 4u <= _sz; _q += 4u) {
+                  const uint8_t* _p = vm_base + (uint32_t)ea + _q;
+                  uint32_t _w = ((uint32_t)_p[0] << 24) | ((uint32_t)_p[1] << 16) | ((uint32_t)_p[2] << 8) | _p[3];
+                  uint32_t _a = _w & 0x7FFFFFFFu;
+                  if (_a > 0x37800000u && _a < 0x3F801000u && _a > _jdc_pk[_i]) _jdc_pk[_i] = _a;
+                  int _h0 = (int)(int16_t)(_w >> 16), _h1 = (int)(int16_t)_w;
+                  if (_h1 < 0) _h1 = -_h1; if (_h0 < 0) _h0 = -_h0;
+                  if (_h0 > _jdc_i16[_i]) _jdc_i16[_i] = _h0;
+                  if (_h1 > _jdc_i16[_i]) _jdc_i16[_i] = _h1;
+              }
+              if (_ms - _jdc_t0 >= 2000u) {
+                  _jdc_t0 = _ms;
+                  for (int _k = 0; _k < _jdc_m; _k++) if (_jdc_n[_k]) {
+                      float _v = 0.0f; memcpy(&_v, &_jdc_pk[_k], 4);
+                      fprintf(stderr, "[jobcnt] t=%lds ea=%08X sz=%u n=%u pk=%.4g i16=%d\n", (long long)((_ms - _jdc_ts) / 1000u),
+                              _jdc_k[_k][0], _jdc_k[_k][1], _jdc_n[_k], (double)_v, _jdc_i16[_k]); }
+                  for (int _k = 0; _k < _jdc_m; _k++) { _jdc_n[_k] = 0; _jdc_pk[_k] = 0; _jdc_i16[_k] = 0; }
+              }
+          }
+      }
+    }
+    /* FIX dia 74k (PS3_JOB_DMA_FAST=1): estado das vozes de streaming A CADA 500 ms
+     * (no momento em que o decoder escreve no handle): campos do no em +0x40.. e
+     * +0xF0.. e o pico float do PCM. Cruza com o [jobtick] (at=) para ver o que
+     * muda quando a musica passa pelo mixer e quando ele a zera. */
+    { static int _jdf_on = 0; static uint32_t _jdf_no[64]; static unsigned long long _jdf_t[64]; static int _jdf_n = 0;
+      extern unsigned long long ps3_ms_now(void);
+      if (!_jdf_on) _jdf_on = getenv("PS3_JOB_DMA_FAST") ? 1 : -1;
+      if (_jdf_on > 0 && vm_base && mfc_is_put(cmd) && spu->image_id == 1 && size == 1536u) {
+          uint32_t _nn = (uint32_t)ea - 0x130u, _ls = lsa & SPU_LS_MASK;
+          int _i = 0;
+          while (_i < _jdf_n && _jdf_no[_i] != _nn) _i++;
+          if (_i == _jdf_n && _jdf_n < 64) _jdf_no[_jdf_n++] = _nn;
+          if (_i < 64 && _nn >= 0x10000u && _nn + 0x180u < 0x20000000u) {
+              unsigned long long _ms = ps3_ms_now();
+              if (_ms - _jdf_t[_i] >= 500u) {
+                  _jdf_t[_i] = _ms;
+                  uint32_t _pf = 0;
+                  for (uint32_t _q = 0; _q + 3u < size && _ls + _q + 3u < SPU_LS_SIZE; _q += 4u) {
+                      uint32_t _a = ((uint32_t)spu->ls[_ls + _q] << 24 | (uint32_t)spu->ls[_ls + _q + 1] << 16 |
+                                     (uint32_t)spu->ls[_ls + _q + 2] << 8 | spu->ls[_ls + _q + 3]) & 0x7FFFFFFFu;
+                      if (_a > 0x37800000u && _a < 0x3F801000u && _a > _pf) _pf = _a; }
+                  float _fv = 0.0f; memcpy(&_fv, &_pf, 4);
+                  fprintf(stderr, "[jobfast] at=%llu no=%08X pk=%.3g +40:", _ms, _nn, (double)_fv);
+                  for (uint32_t _q = 0x40u; _q < 0x80u; _q += 4u) {
+                      const uint8_t* _p = vm_base + _nn + _q;
+                      fprintf(stderr, " %02X%02X%02X%02X", _p[0], _p[1], _p[2], _p[3]); }
+                  fprintf(stderr, " +F0:");
+                  for (uint32_t _q = 0xF0u; _q < 0x128u; _q += 4u) {
+                      const uint8_t* _p = vm_base + _nn + _q;
+                      fprintf(stderr, " %02X%02X%02X%02X", _p[0], _p[1], _p[2], _p[3]); }
+                  fprintf(stderr, "\n");
+              }
+          }
+      }
+    }
+    /* dia 74l (PS3_JOB_X=1): registro das transferencias da execucao corrente do
+     * mix final (imagem 2); spurs_job.c imprime tudo no fim da execucao, junto com
+     * o pico da saida. Blocos de parametro (1584/1568 B e o de 64 B) guardam tambem
+     * as palavras que mudaram desde a leitura anterior do mesmo endereco (no comando
+     * de 1584 B os indices 6, 9 e 10 mudam a cada tick e ficam fora). */
+    /* FIX dia 74m (PS3_BGM_FIX): aprende as bases dos comandos de mix (1584/1568 B)
+     * lidos pelo mix final (imagem 2); vm_write32 usa a tabela para trocar o
+     * ganho zero da musica ([52]/[116]) por 1.0. */
+    /* FIX dia 74q: o job do mixer PUTA o comando de volta a cada tick (1584/1568 B);
+     * se o ganho vier 0.0, corrige no LS antes da copia pousar. O aprendizado das
+     * bases continua nos GETs. */
+    if (g_bgm_fix > 0 && spu->image_id == 2 && (uint32_t)ea < 0x20000000u) {
+        if (mfc_is_get(cmd)) {
+            if (size == 1584u || size == 1568u) ps3_bgm_base_add((uint32_t)ea, size);
+        } else if (mfc_is_put(cmd) && (size == 1584u || size == 1568u) &&
+                   (lsa & SPU_LS_MASK) + size <= SPU_LS_SIZE) {
+            ps3_bgm_fix_ls_block((uint32_t)ea, spu->ls + (lsa & SPU_LS_MASK), size);
+        }
+    }
+
+    if (g_ps3_jobx.on && g_ps3_jobx.arm && vm_base && spu->image_id == 2 &&
+        (mfc_is_get(cmd) || mfc_is_put(cmd)) && g_ps3_jobx.n < PS3_JOBX_N) {
+        uint32_t _xe = (uint32_t)ea, _xs = size, _xl = lsa & SPU_LS_MASK;
+        int _xg = mfc_is_get(cmd) && _xe < 0x20000000u && _xs >= 4u && (_xs & 3u) == 0u;
+        int _xp = mfc_is_put(cmd) && _xl < SPU_LS_SIZE && _xs >= 4u && (_xs & 3u) == 0u &&
+                  (uint64_t)_xl + _xs <= SPU_LS_SIZE;
+        const uint8_t *_xd = 0;
+        if (_xg) _xd = vm_base + _xe; else if (_xp) _xd = spu->ls + _xl;
+        if (_xd) {
+            struct ps3_jobx_rec *_xr = &g_ps3_jobx.r[g_ps3_jobx.n++];
+            memset(_xr, 0, sizeof(*_xr));
+            _xr->ea = _xe; _xr->sz = _xs; _xr->put = _xp ? 1 : 0;
+            uint32_t _xpf = 0;
+            for (uint32_t _q = 0; _q + 4u <= _xs; _q += 4u) {
+                uint32_t _w = ((uint32_t)_xd[_q] << 24) | ((uint32_t)_xd[_q + 1] << 16) |
+                              ((uint32_t)_xd[_q + 2] << 8) | (uint32_t)_xd[_q + 3];
+                if (_q == 0u) _xr->w0 = _w; else if (_q == 4u) _xr->w1 = _w;
+                _xr->cs += _w;
+                uint32_t _a = _w & 0x7FFFFFFFu;   /* modulo do float, por bits */
+                if (_a > 0x30000000u && _a < 0x4A000000u && _a > _xpf) _xpf = _a;
+            }
+            memcpy(&_xr->pk, &_xpf, 4);
+            if (_xg && (_xs == 1584u || _xs == 1568u || _xs == 64u) && _xs / 4u <= PS3_JOBX_W) {
+                int _k = 0;
+                while (_k < PS3_JOBX_K && g_ps3_jobx.kea[_k] != _xe) _k++;
+                if (_k == PS3_JOBX_K) {
+                    for (_k = 0; _k < PS3_JOBX_K && g_ps3_jobx.ksz[_k]; _k++) {}
+                    if (_k == PS3_JOBX_K) _k = 0;
+                    g_ps3_jobx.kea[_k] = _xe; g_ps3_jobx.ksz[_k] = 0;
+                }
+                uint32_t _xn = _xs / 4u;
+                if (g_ps3_jobx.ksz[_k] == _xs) {
+                    for (uint32_t _i = 0; _i < _xn && _xr->nch < PS3_JOBX_C; _i++) {
+                        uint32_t _w = ((uint32_t)_xd[_i * 4u] << 24) | ((uint32_t)_xd[_i * 4u + 1] << 16) |
+                                      ((uint32_t)_xd[_i * 4u + 2] << 8) | (uint32_t)_xd[_i * 4u + 3];
+                        uint32_t _o = g_ps3_jobx.kw[_k][_i];
+                        if (_w == _o) continue;
+                        if (_xs == 1584u && (_i == 6u || _i == 9u || _i == 10u)) continue;
+                        _xr->ci[_xr->nch] = (uint16_t)_i;
+                        float _xf = 0.0f; memcpy(&_xf, &_w, 4); _xr->cv[_xr->nch] = _xf;
+                        _xr->nch++;
+                        g_ps3_jobx.nch++;
+                    }
+                }
+                for (uint32_t _i = 0; _i < _xn; _i++)
+                    g_ps3_jobx.kw[_k][_i] = ((uint32_t)_xd[_i * 4u] << 24) | ((uint32_t)_xd[_i * 4u + 1] << 16) |
+                                            ((uint32_t)_xd[_i * 4u + 2] << 8) | (uint32_t)_xd[_i * 4u + 3];
+                g_ps3_jobx.ksz[_k] = _xs;
+            }
+        }
+    }
     /* Malformed transfers are REJECTED, as the hardware MFC does. The rules
      * are the ones the SDK's own dma.h asserts: a non-zero size, at most
      * 16 KB, a multiple of 16 once >= 16 bytes, and LSA/EA sharing 16-byte

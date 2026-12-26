@@ -201,6 +201,27 @@ static void present_guest_frame(void)
     InterlockedIncrement(&g_frames_presented);
 }
 
+/* FCLKDBG=1 (dia 75q2): cronometro por fase do laco do frame_clock. Durante a
+ * espera do recycle do FIFO o walker nao da' UMA passagem (log 279: nenhuma
+ * linha [DRAINEND] entre o [REC>] e o [REC<], 120 ms) -- isto diz qual
+ * chamada segura a thread. Imprime fases >= 12 ms; cap de 500 linhas. */
+static void fc_fase(const char* nome, ULONGLONG t0)
+{
+    static int on = -1, linhas = 0;
+    if (on < 0) on = getenv("FCLKDBG") ? 1 : 0;
+    if (!on) return;
+    const ULONGLONG ms = GetTickCount64() - t0;
+    if (ms >= 12 && linhas < 500) {
+        linhas++;
+        fprintf(stderr, "[FCLK] %s %llu ms%c", nome, (unsigned long long)ms, 10);
+        fflush(stderr);
+    }
+}
+
+/* Dia 75s2: batimento do laco, lido no rastro da volta do ring ([REC>]/[REC<]
+ * em cellGcmSys.c) -- diz se a thread de present rodou durante a espera. */
+extern "C" volatile long long g_fc_iter;   /* definida em libs/video/cellGcmSys.c */
+
 static DWORD WINAPI frame_clock(LPVOID)
 {
     const char* title = getenv("PS3_TITLE");
@@ -210,50 +231,65 @@ static DWORD WINAPI frame_clock(LPVOID)
     fprintf(stderr, "[rsx] %s backend init %s\n", RSX_BACKEND_NAME,
             rsx_ok ? "OK -- window open" : "FAILED");
 
-    unsigned  last_flip = 0;
     ULONGLONG next_tick = GetTickCount64();
 
     for (;;) {
+        InterlockedIncrement64(&g_fc_iter);
         /* Wait on the FIFO kick event, not a flat Sleep(4): the runtime
          * signals it when the guest needs the walker now (a dry fence queue,
          * a ring recycle, and, opted in, an SPU write of put). Nothing kicks:
          * the same 4 ms. GCM_FIFO_KICK=0 restores the plain sleep. */
+        ULONGLONG tp = GetTickCount64();
         cellGcm_fifo_kick_wait(4);
+        fc_fase("kick_wait", tp);
         ULONGLONG now = GetTickCount64();
 
         int fired = 0;
         while ((long long)(now - next_tick) >= 0 && fired < 240) {
+            tp = GetTickCount64();
             cellGcmTickVBlank();
             cellGcmTickFlip();
+            fc_fase("tick_vblank_flip", tp);
+
             /* Present a pending flip BEFORE draining any further. The flip
              * fires at a get==put frame boundary on the guest thread, so the
              * batch held right now is exactly the completed frame; presenting
              * after the drain races the guest's next-frame writes and shows a
              * mixed one. */
+            tp = GetTickCount64();
             if (rsx_ok && cellGcm_take_flip_pending()) {
                 present_guest_frame();
-                last_flip = cellGcm_flip_request_count();
             }
+            fc_fase("tick_present", tp);
+
             /* Drain the FIFO every tick. This is what writes the RSX sync-fence
              * labels the game's per-frame logic blocks on, so it has to keep
              * advancing at 60 Hz even while present() throttles. */
+            tp = GetTickCount64();
             if (rsx_ok) cellGcm_rsx_process_fifo();
+            fc_fase("tick_drain", tp);
             next_tick += 16;             /* ~60 Hz */
             fired++;
         }
         if (fired >= 240) next_tick = now;   /* fell too far behind -- resync */
+        tp = GetTickCount64();
         if (auto poll = port_extension()->frame_poll) poll();
+        fc_fase("frame_poll", tp);
 
         /* Drain at the outer cadence too, not only on the 16 ms tick: titles
-         * fence every render pass on a label the drain writes, and one wave of
-         * those at 16 ms apiece paces the guest into single-figure frame rates.
+         * fence every render pass on a label the drain writes, and one wave
+         * of those at 16 ms apiece paces the guest into single-figure frame rates.
          * The real RSX writes them in microseconds. */
         if (rsx_ok) {
+            tp = GetTickCount64();
             if (cellGcm_take_flip_pending()) {
                 present_guest_frame();
-                last_flip = cellGcm_flip_request_count();
             }
+            fc_fase("flip_present", tp);
+
+            tp = GetTickCount64();
             cellGcm_rsx_process_fifo();
+            fc_fase("drain", tp);
 
             if (rsx_backend_pump() != 0) {
                 rsx_ok = 0;              /* window closed */
@@ -262,16 +298,17 @@ static DWORD WINAPI frame_clock(LPVOID)
                 ps3_host_quit("window closed");
                 continue;
             }
-            /* Present on a guest flip. A present on a fixed clock can catch the
-             * drain mid-frame and flash a partial one. Before the first flip
-             * present freely, so the window is not blank during boot. */
-            unsigned fc = cellGcm_flip_request_count();
-            if (fc != last_flip) {
-                present_guest_frame();
-                last_flip = fc;
-            } else if (fc == 0) {
-                rsx_backend_present();
-            }
+            /* Dia 75s2: NAO apresentar por contagem de flip. A contagem sobe
+             * quando o jogo ESCREVE o marker, com o walker ainda no meio do
+             * frame -- esse present mostrava o frame pela metade (fundo preto
+             * so' com o personagem). So' o flip alcancado pelo walker
+             * apresenta (take_flip_pending, acima); o que ficar pendente
+             * alem de 300 ms e' o watchdog (PS3_GCM_FLIP_WATCHDOG). Antes do
+             * primeiro flip apresenta livre, para a janela nao ficar vazia
+             * durante o boot. */
+            tp = GetTickCount64();
+            if (cellGcm_flip_request_count() == 0) rsx_backend_present();
+            fc_fase("count_present", tp);
         }
     }
     return 0;

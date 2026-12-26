@@ -12,6 +12,7 @@
  */
 #define PPU_NO_INLINE_LOADS   /* declares its own out-of-line vm_read* below */
 #include "ppu_recomp.h"     /* ppu_context */
+#include "ppu_loopwatch.h"   /* DIA 58: g_loopwatch (observacao do laco) */
 #include "ps3emu/nid.h"     /* ps3_compute_nid */
 #include <stdint.h>
 #include <stdio.h>
@@ -311,6 +312,7 @@ static void sys_lwmutex_lock(ppu_context* ctx)
 {
     uint32_t lwm = (uint32_t)ctx->gpr[3];
     uint32_t self = LWM_SELF(ctx);
+    lw_hit_mutex(ctx, lwm, 1);   /* DIA 58 */
     /* lv2 ABI: r4 = timeout in microseconds, 0 = infinite. The real kernel
      * returns ETIMEDOUT (0x8001000B) when the wait expires; games rely on that
      * (e.g. LBP's resource loader locks with a 2s timeout in a retry loop so a
@@ -372,6 +374,7 @@ static int sys_lwmutex_lock_fast(ppu_context* ctx)
         vm_write32(lwm + LWM_RECUR, 1);
     } else
         return 0;
+    lw_hit_mutex(ctx, lwm, 4);   /* DIA 58: fast bem-sucedido */
     ctx->gpr[3] = 0;
     return 1;
 }
@@ -386,6 +389,7 @@ static void sys_lwmutex_trylock(ppu_context* ctx)
 {
     uint32_t lwm = (uint32_t)ctx->gpr[3];
     uint32_t self = LWM_SELF(ctx);
+    lw_hit_mutex(ctx, lwm, 3);   /* DIA 58 */
     struct LwmSlot* sl0 = lwm_slot(lwm);
     if (sl0) {
         if (vm_read32(lwm + LWM_OWNER) == self && vm_read32(lwm + LWM_RECUR) > 0) {
@@ -407,6 +411,7 @@ static void sys_lwmutex_unlock(ppu_context* ctx)
 {
     uint32_t lwm = (uint32_t)ctx->gpr[3];
     uint32_t rc = vm_read32(lwm + LWM_RECUR);
+    lw_hit_mutex(ctx, lwm, 2);   /* DIA 58 */
     if (rc > 1) {                       /* recursive hold: count down, keep the lock */
         vm_write32(lwm + LWM_RECUR, rc - 1);
         ctx->gpr[3] = 0;

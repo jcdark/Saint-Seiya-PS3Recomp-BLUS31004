@@ -527,8 +527,62 @@ extern "C" void ps3_hle_call(uint32_t nid, ppu_context* ctx)
      * (e.g. the deserializer's this-pointer). Skip it to test that theory. */
     { static int _ns=-1; if(_ns<0)_ns=getenv("FLOW_NOSPILL")?1:0;
       if(!_ns) vm_write64(ctx->gpr[1] + 0x28, ctx->gpr[2]); }
-
-    /* Real libsre (loaded PRX) takes priority over the HLE stub -- EXCEPT for NIDs
+    /* [FL62a] EXIT-GUARD (rede de seguranca pedida no dia 55, item 2; doc:
+     * ferramentas/patch_dia62.md): anula o exit(1) da rotina de assercao do
+     * jogo. A func_0044E734 tem UM unico call ao import sys_process_exit
+     * (lr=0x0044E86C); as 30 chamadas a ela no lift (incl. o alloc
+     * func_0045CFB4 em loc_0045DCA4 -- rota do boot 218: freelist da pool
+     * sem bloco grande o bastante) e a rota 2 via func_0046597C
+     * (lr=0x00465990) passam todas pelo mesmo exit. No PS3 real o exit nao
+     * retorna; aqui devolvemos ao chamador: o r2 do chamador ja foi salvo
+     * no frame pelo spill acima e o lift da func_0044E734 ja tem o fluxo
+     * pos-exit (r2 restore + func_0044EC80 + trampolim 0x44E87C). Objetivo:
+     * o boot sobreviver alem de t+92 e exercitar o gargalo F61L/U/C do dia
+     * 61. Guarda em faixa de lr, estilo CRT-GUARD/FILAGUARD. Desliga com
+     * PS3_EXIT_GUARD=0. Contador 64-bit (licao do dia 59). */
+    if (nid == 0xE6F2C1E7u && (uint32_t)ctx->gpr[3] == 1u &&
+        (uint32_t)ctx->lr >= 0x0044E734u && (uint32_t)ctx->lr < 0x0044E880u) {
+        static int _eg_on = -1;
+        if (_eg_on < 0) {
+            const char* e = getenv("PS3_EXIT_GUARD");
+            _eg_on = (e && atoi(e) == 0) ? 0 : 1;
+        }
+        if (_eg_on) {
+            static unsigned long long _eg_n = 0;
+            if (_eg_n < 16ull || (_eg_n % 500ull) == 0)
+                fprintf(stderr, "[FL62] EXIT-GUARD: exit(1) da assercao anulado (lr=0x%08X r4=0x%08X n=%llu) -- retorna ao chamador\n",
+                        (uint32_t)ctx->lr, (uint32_t)ctx->gpr[4], _eg_n + 1);
+            _eg_n++;
+            return;
+        }
+    }
+
+    /* [FL62e] EXIT-GUARD2 cinto (dia 63; doc: ferramentas/patch_dia63.md):
+     * ROTA 2 do boot 219 -- o fluxo POS-exit da assercao (func_0044EC80)
+     * chama o exit() do CRT (func_00D0BAC8, lr=0x0044ECB8) -> teardown
+     * (atexit/Terms) -> sys_process_exit(1) com lr=0x0028D9D4. O [FL62d]
+     * pula esse call na ORIGEM (lift do func_0044EC80); este cinto anula
+     * qualquer sys_process_exit(1) que ainda chegue do call site do
+     * teardown CRT (faixa estreita em torno de 0x0028D9D4; __crt0 comeca em
+     * 0x0028D9EC e fica FORA da faixa). Se disparar, o [FL62d] nao bastou e
+     * a rota veio de outro caminho -- o log mostra qual. Mesma chave
+     * PS3_EXIT_GUARD=0 do [FL62a]. Contador 64-bit (licao dia 59). */
+    if (nid == 0xE6F2C1E7u && (uint32_t)ctx->gpr[3] == 1u &&
+        (uint32_t)ctx->lr >= 0x0028D9C0u && (uint32_t)ctx->lr < 0x0028D9E0u) {
+        static int _eg2_on = -1;
+        if (_eg2_on < 0) {
+            const char* e2 = getenv("PS3_EXIT_GUARD");
+            _eg2_on = (e2 && atoi(e2) == 0) ? 0 : 1;
+        }
+        if (_eg2_on) {
+            static unsigned long long _eg2_n = 0;
+            if (_eg2_n < 16ull || (_eg2_n % 500ull) == 0)
+                fprintf(stderr, "[FL62e] EXIT-GUARD2: exit(1) do teardown CRT anulado (lr=0x%08X r4=0x%08X n=%llu)\n",
+                        (uint32_t)ctx->lr, (uint32_t)ctx->gpr[4], _eg2_n + 1);
+            _eg2_n++;
+            return;
+        }
+    }    /* Real libsre (loaded PRX) takes priority over the HLE stub -- EXCEPT for NIDs
      * listed in YDKJ_FORCE_HLE (comma-separated hex). Some LLE entry points fail
      * against our partially-modelled SPURS state and the CALLER ASSERTS on it:
      * YDKJ's CRI calls _cellSpursEventFlagInitialize (0x5EF96465), libsre returns

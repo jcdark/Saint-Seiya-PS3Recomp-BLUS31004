@@ -325,6 +325,11 @@ void ydkj_release_pending_threads(void) {}
  * for main before any sys_ppu_thread_create so every thread has a unique
  * nonzero id and the special cases die.
  * -----------------------------------------------------------------------*/
+void ppu_thread_thrdump_start(void);   /* THRDUMP=1: vigia de threads (abaixo) */
+#ifdef _WIN32
+static HANDLE g_ppu_main_host = NULL;  /* handle real do thread main (register_main) */
+#endif
+
 uint64_t ppu_thread_register_main(void)
 {
     table_lock();
@@ -347,6 +352,14 @@ uint64_t ppu_thread_register_main(void)
 #endif
     }
     table_unlock();
+#ifdef _WIN32
+    /* handle REAL do main para o vigia de threads (pseudo-handle de
+     * GetCurrentThread usado de OUTRA thread apontaria para ela mesma) */
+    g_ppu_main_host = OpenThread(THREAD_SUSPEND_RESUME | THREAD_QUERY_INFORMATION |
+                                 THREAD_GET_CONTEXT,
+                                 FALSE, GetCurrentThreadId());
+#endif
+    ppu_thread_thrdump_start();   /* THRDUMP=1 (dia 75u2): vigia de threads */
     return 1;
 }
 
@@ -443,9 +456,82 @@ int ppu_prof_snapshot(int idx, unsigned* tid, unsigned* cia, const char** name)
     return 1;
 }
 
-/* Called from the lv2/HLE dispatchers with the guest ctx (== &info->ctx). */
-void ppu_prof_stamp(void* vctx, unsigned lr)
+/* THRDUMP=1 (dia 75u2): a cada 2 s, tid/nome, o RIP real de cada thread
+ * (suspend 1 ms -> GetThreadContext -> ppu_prof_resolve_host) e o uso de CPU
+ * do intervalo. O breadcrumb do profiler e' por FUNCAO e fica velho; o RIP
+ * resolvido mostra onde a thread esta' AGORA. Objetivo: o congelamento da
+ * cena 26/24 (o thread principal para de alimentar o FIFO enquanto a thread
+ * de audio segue; no boot 294 o CRI Server Manager apareceu girando). */
+struct PpuThrdPrev { unsigned cia; unsigned long long cpu; int live; };
+extern uint32_t ppu_prof_resolve_host(void* ra);   /* ppu_loader.cpp */
+
+static unsigned ppu_thrd_rip_guest(HANDLE h)
 {
+    CONTEXT c;
+    memset(&c, 0, sizeof c);
+    c.ContextFlags = CONTEXT_CONTROL;
+    if (!h || h == INVALID_HANDLE_VALUE) return 0;
+    if (SuspendThread(h) == (DWORD)-1) return 0;
+    unsigned g = 0;
+    if (GetThreadContext(h, &c)) g = ppu_prof_resolve_host((void*)(uintptr_t)c.Rip);
+    ResumeThread(h);
+    return g;
+}
+
+static unsigned int __stdcall ppu_thrdump_main(void* arg)
+{
+    (void)arg;
+    static struct PpuThrdPrev prev[PPU_THREAD_MAX];
+    memset(prev, 0, sizeof prev);
+    extern void ppu_fs_ring_dump(void);
+    int amostra = 0;
+    for (;;) {
+        Sleep(2000);
+        char linha[2048];
+        int o = 0, n = 0, novo = 0;
+        linha[0] = '\0';
+        for (int i = 0; i < PPU_THREAD_MAX; i++) {
+            unsigned tid, cia; const char* nome;
+            if (!ppu_prof_snapshot(i, &tid, &cia, &nome)) continue;
+            unsigned rip = 0;
+            if (i == 0) rip = ppu_thrd_rip_guest(g_ppu_main_host);
+            else {
+                ppu_thread_info* t = &g_ppu_threads[i];
+                if (t->state != PPU_THREAD_STATE_FREE) rip = ppu_thrd_rip_guest(t->host_thread);
+            }
+            unsigned long long cpu = ppu_thread_cpu_us(tid);
+            unsigned long long dc = prev[i].live ? (cpu - prev[i].cpu) : 0;
+            int same = prev[i].live && prev[i].cia == cia;
+            if (!prev[i].live) novo = 1;   /* thread nasceu: o CRI Server da cutscene */
+            if (o < 1500)
+                o += snprintf(linha + o, sizeof linha - (size_t)o,
+                              " t%u=%s cia=%06X rip=%06X%s cpu=%llu%s",
+                              tid, (nome && nome[0]) ? nome : "?", cia, rip,
+                              (same && !rip) ? "*" : "", dc / 1000ull,
+                              dc < 100 ? " BLOQ" : (dc > 1500 ? " GIRA" : ""));
+            prev[i].cia = cia; prev[i].cpu = cpu; prev[i].live = 1;
+            n++;
+        }
+        if (n) { fprintf(stderr, "[THRD]%s\n", linha); fflush(stderr); }
+        amostra++;
+        if (novo || (amostra % 15) == 0) {
+            fprintf(stderr, "[THRD] %s -> anel FS:\n", novo ? "THREAD NOVA" : "periodico");
+            fflush(stderr);
+            ppu_fs_ring_dump();
+        }
+    }
+    return 0;
+}
+static int s_thrdump_on = -1;
+void ppu_thread_thrdump_start(void)
+{
+    if (s_thrdump_on < 0) { const char* e = getenv("THRDUMP"); s_thrdump_on = e ? 1 : 0; }
+    if (!s_thrdump_on) return;
+    _beginthreadex(NULL, 1u << 20, ppu_thrdump_main, NULL, 0, NULL);
+}
+
+/* Called from the lv2/HLE dispatchers with the guest ctx (== &info->ctx). */
+void ppu_prof_stamp(void* vctx, unsigned lr){
     /* container-of: every dispatched ctx is embedded in its ppu_thread_info */
     char* p = (char*)vctx - offsetof(ppu_thread_info, ctx);
     ppu_thread_info* t = (ppu_thread_info*)p;

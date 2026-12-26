@@ -235,6 +235,10 @@ static void host_path(char* out, size_t cap, const char* guest)
 #define FS_MAX 256
 static FILE* g_files[FS_MAX];
 static uint8_t g_fd_usm[FS_MAX];
+/* [DIA73] Contadores publicos de filmes (.usm) para o indicador de cena da
+ * barra de titulo (libs/video/rsx_d3d12_backend.c): quantas vezes um filme
+ * abriu, quantas fechou e o nome do ultimo. Custo zero, sempre ligados. */
+extern "C" { unsigned g_fs_usm_opens = 0, g_fs_usm_closes = 0; char g_fs_usm_name[40] = ""; }
 static long    g_fd_eof[FS_MAX];   /* PS3_EOF_PATH: EOF a partir deste offset (0 = desligado) */
 static char    g_fd_path[FS_MAX][192];   /* guest path per fd (diagnostics) */   /* 1 if this fd is an open .usm movie (read tracker) */
 static DIR*  g_dirs[FS_MAX];
@@ -357,10 +361,106 @@ extern "C" int ppu_fs_close_host_paths(const char* host_a, const char* host_b)
 }
 
 /* ---- handlers ---- */
+/* FIX dia 56 (doc: ferramentas/patch_dia56.md): PS3_FSLOG_POS loga TODA leitura
+ * (cellFsRead, cellFsAioRead, cellFsReadWithOffset) dos fds cujo caminho contenha
+ * um dos textos do valor, com o OFFSET absoluto:
+ *   "[fso] read fd=N off=<offset> size=<pedidos> -> <lidos> <caminho>"
+ * e o open de cada um desses fds ("[fso] open fd=N <caminho>"). Valor "1"
+ * equivale a ".cpk"; varios textos separados por virgula (ex.: ".cpk,.usm").
+ * Com o indice do resource.cpk (ferramentas/dia55_cpkindex_v2.tsv) cada linha
+ * diz QUAL arquivo do CPK foi lido e, pela posicao entre as janelas do
+ * AUDIO_WAV, em qual faixa de 30 s. Off por padrao. */
+static const char* fs_pos_filter(void)
+{
+    static const char* filt = (const char*)-1;
+    if (filt == (const char*)-1) {
+        const char* e = ps3_env_once("PS3_FSLOG_POS");
+        filt = (e && *e) ? ((!e[1] && e[0] == '1') ? ".cpk" : e) : NULL;
+    }
+    return filt;
+}
+
+static int fs_ci_tem(const char* palha, const char* agulha, size_t nag)
+{
+    if (!nag) return 0;
+    for (; *palha; palha++) {
+        size_t i = 0;
+        while (i < nag && palha[i]) {
+            char a = palha[i], b = agulha[i];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            i++;
+        }
+        if (i == nag) return 1;
+    }
+    return 0;
+}
+
+static int fs_pos_match(const char* path)
+{
+    const char* filt = fs_pos_filter();
+    if (!filt || !path || !path[0]) return 0;
+    for (const char* f = filt; f && *f; ) {
+        const char* c = strchr(f, ',');
+        size_t len = c ? (size_t)(c - f) : strlen(f);
+        if (len && fs_ci_tem(path, f, len)) return 1;
+        f = c ? c + 1 : NULL;
+    }
+    return 0;
+}
+
+static void fs_log_open(int fd, const char* path)
+{
+    if (fd < 0 || fd >= FS_MAX || !fs_pos_match(path)) return;
+    fprintf(stderr, "[fso] open fd=%d %s\n", fd, path);
+}
+
+static void fs_log_pos(int fd, int write, int64_t offset, uint64_t size, size_t n)
+{
+    if (write || fd < 0 || fd >= FS_MAX || !fs_pos_match(g_fd_path[fd])) return;
+    fprintf(stderr, "[fso] read fd=%d off=%lld size=%llu -> %zu %s\n", fd,
+            (long long)offset, (unsigned long long)size, n, g_fd_path[fd]);
+}
+
+/* FSRING (dia 75u2, congelamento da cutscene do trono): anel das ultimas
+ * 64 operacoes FS (open com o caminho, read, aio, close). O vigia de threads
+ * ([THRD]) chama ppu_fs_ring_dump() quando nasce uma thread nova (o momento
+ * em que o CRI Server Manager da cutscene aparece girando) e a cada 30 s.
+ * Objetivo: ver qual pedido de leitura/open estaciona sem resposta. */
+struct FsRingOp { unsigned kind; int fd; unsigned long long off; unsigned size; int res; char path[28]; };
+static FsRingOp s_fsring[64];
+static volatile long s_fsring_n = 0;
+enum { FSROP_OPEN = 0, FSROP_READ = 1, FSROP_AIO = 2, FSROP_CLOSE = 3 };
+static void fs_ring_push(unsigned kind, int fd, unsigned long long off, unsigned size, int res, const char* path)
+{
+    FsRingOp* o = &s_fsring[__atomic_fetch_add(&s_fsring_n, 1, __ATOMIC_RELAXED) & 63];
+    o->kind = kind; o->fd = fd; o->off = off; o->size = size; o->res = res;
+    o->path[0] = '\0';
+    if (path) { strncpy(o->path, path, sizeof o->path - 1); o->path[sizeof o->path - 1] = '\0'; }
+}
+extern "C" void ppu_fs_ring_dump(void)
+{
+    int n = (int)s_fsring_n;
+    int start = n > 48 ? n - 48 : 0;
+    fprintf(stderr, "[FSRING] %d ops, mostrando %d..%d:\n", n, start + 1, n);
+    for (int i = start; i < n; i++) {
+        const FsRingOp* o = &s_fsring[i & 63];
+        static const char* kn[] = { "open", "read", "aio", "close" };
+        if (o->kind == FSROP_OPEN)
+            fprintf(stderr, "[FSRING]  #%d open  fd=%d res=%d '%s'\n", i + 1, o->fd, o->res, o->path);
+        else
+            fprintf(stderr, "[FSRING]  #%d %-5s fd=%d off=%llu size=%u res=%d\n",
+                    i + 1, kn[o->kind & 3], o->fd, (unsigned long long)o->off, o->size, o->res);
+    }
+    fflush(stderr);
+}
+
 static void cellFsOpen(ppu_context* ctx)
 {
     char gpath[1024], hpath[1100];
     guest_strcpy(gpath, (uint32_t)ctx->gpr[3], sizeof gpath);
+    fs_ring_push(FSROP_OPEN, -1, 0, 0, 0, gpath);
     uint32_t flags  = (uint32_t)ctx->gpr[4];
     uint32_t fd_ptr = (uint32_t)ctx->gpr[5];
     host_path(hpath, sizeof hpath, gpath);
@@ -429,6 +529,11 @@ static void cellFsOpen(ppu_context* ctx)
     if (fd < 0) { fclose(f); ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_EMFILE; return; }
     if (fd_ptr) vm_write32(fd_ptr, (uint32_t)fd);
     g_fd_usm[fd] = (strstr(gpath, ".usm") != nullptr) ? 1 : 0;
+    if (g_fd_usm[fd]) {   /* [DIA73] cena na barra de titulo: filme aberto */
+        const char* base = strrchr(gpath, '/');
+        snprintf(g_fs_usm_name, sizeof(g_fs_usm_name), "%s", base ? base + 1 : gpath);
+        __atomic_add_fetch(&g_fs_usm_opens, 1, __ATOMIC_RELAXED);
+    }
     /* PS3_EOF_PATH="<substring>,<bytes>": truncar por CAMINHO, não por fd. O fd de
      * um filme varia com a ordem de opens do boot; o caminho não. Toda leitura
      * além de <bytes> (síncrona, AIO, WithOffset) devolve EOF, o demuxer CRI vê
@@ -452,6 +557,7 @@ static void cellFsOpen(ppu_context* ctx)
      * movies) is diagnosed from the opener: its sibling read path is the one
      * that is not running. */
     if (fd >= 0 && fd < FS_MAX) { strncpy(g_fd_path[fd], gpath, sizeof g_fd_path[fd]-1); g_fd_path[fd][sizeof g_fd_path[fd]-1]=0; }
+    fs_log_open(fd, g_fd_path[fd]);
     { char who[64] = "?";
       if (ps3_env_once("FS_CALLER")) { ppu_guest_caller(who, sizeof who);
           fprintf(stderr, "[fs] open '%s' -> fd %d  (opened by %s)\n", gpath, fd, who);
@@ -562,6 +668,7 @@ static void cellFsSdataOpen(ppu_context* ctx)
 static void cellFsClose(ppu_context* ctx)
 {
     int fd = (int)(uint32_t)ctx->gpr[3];
+    fs_ring_push(FSROP_CLOSE, fd, 0, 0, 0, nullptr);
     if (ps3_env_once("FS_CALLER")) { char w[64]="?"; ppu_guest_caller(w,sizeof w);
         fprintf(stderr, "[fs] close fd=%d  (by %s)\n", fd, w); }
     FILE* f = nullptr;
@@ -570,6 +677,7 @@ static void cellFsClose(ppu_context* ctx)
         f = g_files[fd];
         if (f) {
             if (g_fd_usm[fd] && ps3_env_once("PS3_FSLOG_READS")) fprintf(stderr, "[USMRD] CLOSE usm fd=%d\n", fd);
+            if (g_fd_usm[fd]) __atomic_add_fetch(&g_fs_usm_closes, 1, __ATOMIC_RELAXED);   /* [DIA73] cena: filme fechado */
             __atomic_store_n(&g_files[fd], (FILE*)nullptr, __ATOMIC_RELEASE);
             g_fd_usm[fd] = 0; g_fd_dir[fd] = 0; g_fd_eof[fd] = 0;
         }
@@ -606,6 +714,7 @@ static void cellFsRead(ppu_context* ctx)
     uint32_t buf    = (uint32_t)ctx->gpr[4];
     uint64_t nbytes = ctx->gpr[5];
     uint32_t nread_ptr = (uint32_t)ctx->gpr[6];
+    fs_ring_push(FSROP_READ, fd, 0, (unsigned)nbytes, 0, nullptr);
     FILE* f = fd_file(fd);
     if (!f) { ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_EBADF; return; }
     uint64_t raw_nbytes = ctx->gpr[5];
@@ -639,6 +748,7 @@ static void cellFsRead(ppu_context* ctx)
         if (!once++) fprintf(stderr, "[fs] PS3_EOF_PATH: fd=%d ERRO a partir de %ld bytes (pos=%ld)\n", fd, g_fd_eof[fd], fpos_before);
         ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_EIO; return;
     }
+    fs_log_pos(fd, 0, (int64_t)fpos_before, nbytes, n);
     if (g_fd_usm[fd] && ps3_env_once("PS3_FSLOG_READS")) fprintf(stderr, "[USMRD] READ usm fd=%d nbytes=%llu -> %zu magic=%02X%02X%02X%02X pos=%ld lr=0x%08X\n", fd, (unsigned long long)nbytes, n, vm_base[buf], vm_base[buf+1], vm_base[buf+2], vm_base[buf+3], fpos_before, (uint32_t)ctx->lr);
     /* PS3_FSLOG_READS=<fd>: log every read on one descriptor. PS3_FSLOG caps at 20
      * lines and they are all spent before a movie ever opens, so it cannot
@@ -1250,11 +1360,13 @@ static void fs_aio_submit(ppu_context* ctx, bool write)
         HOST_UNLOCKFILE(f);
         err = (!write || n == size) ? CELL_OK : CELL_FS_EIO;
     }
+    if (!write) fs_log_pos(fd, 0, (int64_t)offset, size, n);
     if (ps3_env_once("PS3_FSLOG"))
         fprintf(stderr, "[fs] aio %s id=%d fd=%d off=%llu size=%llu -> %zu\n", write ? "write" : "read",
                 id, fd, (unsigned long long)offset, (unsigned long long)size, n);
 
     ctx->gpr[3] = CELL_OK;
+    fs_ring_push(FSROP_AIO, fd, (unsigned long long)offset, (unsigned)size, (int)n, nullptr);
     if (cb_opd) ps3_invoke_guest(cb_opd, aio, (uint64_t)(int64_t)err,
                                  (uint64_t)(int64_t)id, (uint64_t)n, 0, 0, 0, 0);
 }
@@ -1303,6 +1415,7 @@ static void fs_io_with_offset(ppu_context* ctx, int write)
                   : fread(vm_base + buf, 1, (size_t)size, f);
     if (pos >= 0) HOST_FSEEK64(f, pos);
     HOST_UNLOCKFILE(f);
+    if (!write) fs_log_pos(fd, 0, (int64_t)offset, size, n);
     if (ps3_env_once("PS3_FSLOG"))
         fprintf(stderr, "[fs] %s@ fd=%d off=%llu size=%llu -> %zu\n", write ? "write" : "read",
                 fd, (unsigned long long)offset, (unsigned long long)size, n);

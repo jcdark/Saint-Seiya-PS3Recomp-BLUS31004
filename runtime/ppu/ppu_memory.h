@@ -183,6 +183,38 @@ void ps3_ww_report_inline(uint32_t addr, uint64_t val, int width);
             ps3_ww_report_inline((uint32_t)(a), (uint64_t)(v), (w));          \
     } while (0)
 
+/* FIX dia 74o (PS3_BGM_FIX=1): troca do ganho zero da musica nos comandos de
+ * mix (o jogo grava 0.0 em 0xD0/0x1D0 das bases 141AEEE0..; o comando global
+ * tem 1.0 e o narrador 0.4595). Mesmo molde do PS3_WW_CHECK: gate barato nos
+ * inlines abaixo, correcao e semeio das bases em ppu_loader.cpp. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern int g_bgm_fix;
+extern uint32_t g_bgm_lo, g_bgm_hi;
+uint32_t ps3_bgm_fix_word(uint32_t ea, uint32_t w);
+uint64_t ps3_bgm_fix_pair64(uint32_t ea, uint64_t v);
+void ps3_bgm_block_done(uint32_t dst, uint32_t len);
+uint32_t ps3_bgm_store32(uint32_t ea, uint32_t w, void* ra);   /* DIA 75y2 */
+#ifdef __cplusplus
+}
+#endif
+
+/* DIA 75y2: o gate passa TODO store da janela (zero = fix da BGM; valor =
+ * sonda do escritor + normalizacao de voz, ps3_bgm_store32). A CHECK64 nao
+ * exige mais metade zero (pair64 decide metade a metade). */
+#define PS3_BGM_CHECK32(a, v)                                                 \
+    do {                                                                      \
+        if (g_bgm_fix > 0 && (a) >= g_bgm_lo && (a) < g_bgm_hi)               \
+            (v) = ps3_bgm_store32((uint32_t)(a), (v), __builtin_return_address(0)); \
+    } while (0)
+
+#define PS3_BGM_CHECK64(a, v)                                                 \
+    do {                                                                      \
+        if (g_bgm_fix > 0 && (a) >= g_bgm_lo && (a) < g_bgm_hi)               \
+            (v) = ps3_bgm_fix_pair64((uint32_t)(a), (v));                      \
+    } while (0)
+
 static inline void vm_write8(uint32_t addr, uint8_t val)
 {
     PS3_WW_CHECK(addr, val, 1);
@@ -199,6 +231,7 @@ static inline void vm_write16(uint32_t addr, uint16_t val)
 static inline void vm_write32(uint32_t addr, uint32_t val)
 {
     PS3_WW_CHECK(addr, val, 4);
+    PS3_BGM_CHECK32(addr, val);
     uint32_t raw = ps3_bswap32(val);
     VM_WRITE_COH(addr, &raw, sizeof(raw));
     if (g_resv_store_active > 0) ppu_resv_break_store(addr);
@@ -207,6 +240,7 @@ static inline void vm_write32(uint32_t addr, uint32_t val)
 static inline void vm_write64(uint32_t addr, uint64_t val)
 {
     PS3_WW_CHECK(addr, val, 8);
+    PS3_BGM_CHECK64(addr, val);
     uint64_t raw = ps3_bswap64(val);
     VM_WRITE_COH(addr, &raw, sizeof(raw));
     if (g_resv_store_active > 0) ppu_resv_break_store(addr);
@@ -271,6 +305,7 @@ static inline void vm_memcpy_to(uint32_t guest_dst, const void* host_src, size_t
     } else {
         memcpy(vm_ptr8(guest_dst), host_src, len);
     }
+    if (g_bgm_fix > 0) ps3_bgm_block_done(guest_dst, (uint32_t)len);
 }
 
 static inline void vm_memset(uint32_t guest_dst, int val, size_t len)
@@ -283,6 +318,7 @@ static inline void vm_memset(uint32_t guest_dst, int val, size_t len)
     } else {
         memset(vm_ptr8(guest_dst), val, len);
     }
+    if (g_bgm_fix > 0) ps3_bgm_block_done(guest_dst, (uint32_t)len);
 }
 
 /* ---------------------------------------------------------------------------

@@ -24,6 +24,12 @@
 #include <math.h>
 #include "ps3emu/log_first.h"
 #include "ps3emu/thread_name.h"
+/* DIA 75u3: estado "voz ativa" do runtime (o sinal do duck da BGM, em
+ * runtime/ppu/ppu_loader.cpp) para o AGC; instante do ultimo flip
+ * (libs/video/cellGcmSys.c) e relogio de sistema, para o [AHOLD]. */
+extern int ps3_bgm_voice_active(void);
+extern unsigned long long cellGcmLastFlipMs(void);
+uint64_t ps3_system_time_us(void);   /* runtime/syscalls/sys_timer.h */
 
 /* Event-queue push/lookup (runtime/syscalls/sys_event.c). Forward-declared
  * rather than including sys_event.h to avoid pulling PPU context/syscall
@@ -615,6 +621,33 @@ static void audio_mix_one_block(void)
             prev_nz[p] = nz; } }
 #endif
 
+        /* DIA 75f3 [MONODUP]: paliativo do canal direito mudo. O client do
+         * jogo entrega o bloco com so' o canal 0 preenchido (jogo) ou 3
+         * canais (video); o mix HLE toma left=ch0, right=ch1, entao tudo do
+         * jogo sai so' a esquerda. Quando os canais 1..n-1 estao TODOS em
+         * zero e o 0 tem som, copia ch0 -> ch1 antes do somatorio.
+         * Autorlimitado: qualquer canal extra com som (estereo real) e o
+         * bloco nao e' tocado. Default ligado; AUDIO_MONO_DUP=0 desliga. */
+        { static int s_md = -1;
+          if (s_md < 0) { const char* e = getenv("AUDIO_MONO_DUP");
+                          s_md = (e && *e == '0') ? 0 : 1; }
+          if (s_md && nch >= 2) {
+              int nz0 = 0, nzr = 0;
+              for (u32 s2 = 0; s2 < CELL_AUDIO_BLOCK_SAMPLES * nch; s2 += nch) {
+                  if (src[s2] != 0.0f) nz0 = 1;
+                  for (u32 c2 = 1; c2 < nch; c2++)
+                      if (src[s2 + c2] != 0.0f) { nzr = 1; break; }
+                  if (nzr) break;
+              }
+              if (nz0 && !nzr) {
+                  static unsigned _md = 0;
+                  if ((_md++ % 188u) == 0)
+                      fprintf(stderr, "[cellAudio] MONODUP: port %u bloco mono -> duplica ch0 (n=%u)\n",
+                              p, _md);
+                  for (u32 s2 = 0; s2 < CELL_AUDIO_BLOCK_SAMPLES; s2++)
+                      src[s2 * nch + 1] = src[s2 * nch + 0];
+              }
+          } }
         for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
             float left, right;
             if (nch >= 2) {
@@ -656,6 +689,102 @@ static void audio_mix_one_block(void)
 
     mutex_unlock(&s_audio_mutex);
 
+    /* DIA 75g3 [AGC]: niveis iguais entre telas (prioridade do dono). Mede o
+     * RMS do mix (suavizado ~70 ms) e converte o ganho para o alvo (0.10):
+     * sobe DEVAGAR (~1.5 s) para nao re-levantar fade/mudo, desce RAPIDO
+     * (~30 ms) para nao clipar tela alta, e o ganho efetivo e limitado
+     * pelo PEAK do proprio bloco (0.9/peak): uma fala que entra
+     * sobre um fundo baixo nao estoura. Silencio nao mexe no ganho.
+     * PS3_AGC=0 desliga; PS3_AGC_TARGET=<float> muda o alvo. */
+    { static int s_agc = -1;
+      if (s_agc < 0) { const char* e = getenv("PS3_AGC"); s_agc = (e && *e == '0') ? 0 : 1; }
+      if (s_agc) {
+          static double s_env = 0.0;
+          static float  s_gain = 1.0f;
+          double e2 = 0.0; float pk = 0.0f;
+          for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
+              double v = (double)s_mix_buffer[i]; float a = s_mix_buffer[i] < 0 ? -s_mix_buffer[i] : s_mix_buffer[i];
+              e2 += v * v; if (a > pk) pk = a; }
+          double rms = sqrt(e2 / (double)(CELL_AUDIO_BLOCK_SAMPLES * 2));
+          if (rms > 1e-4) {
+              s_env = s_env * 0.979 + rms * 0.021;   /* DIA 75u5 (D): env ~250 ms (era ~70 ms): nao reage a silaba */
+              { static float s_tgt = 0.0f;
+                /* DIA 75i3 [I3AGC]: alvo 0.10 -> 0.08 (no 310 o pico do canal L ficou
+ * travado em 0.90 = limitador o tempo todo; 0.08 da folga aos picos). */
+                if (s_tgt <= 0.0f) { const char* e = getenv("PS3_AGC_TARGET"); s_tgt = (e && *e) ? (float)atof(e) : 0.10f;   /* DIA 75u3 (B1): alvo 0.08 -> 0.10 */
+                                    if (!(s_tgt > 0.0f)) s_tgt = 0.10f; }   /* DIA 75u3 */
+                float want = (float)(s_tgt / s_env);
+                if (pk > 1e-3f) { float cap = 0.9f / pk; if (want > cap) want = cap; }
+                /* DIA 75u3 [AGC] (B1/B2/B3): piso 0.5 -> 0.25 e teto 8 -> 16
+                 * (PS3_AGC_LIMITS=<piso>,<teto>); ritmo por bloco: desce 0.30 ->
+                 * 0.06 e sobe 0.012 -> 0.03 (PS3_AGC_RATE=<desce>,<sobe>) = menos
+                 * bombeamento; desce mais rapido do que sobe. Com fala ativa (e por
+                 * PS3_AGC_VOICE_HOLD ms depois, default 1000; 0 desliga) o ganho
+                 * NAO sobe, so' desce: a musica nao e' levantada por baixo da voz. */
+                static float s_dn = 0.05f, s_ds = 0.0015f, s_up = 0.0015f, s_lo = 0.25f, s_hi = 16.0f;   /* DIA 75u4 (A): desce rapido (~0,1 s) e sobe devagar = nivelador, sem "respirar" */
+                static int s_agc_init = 0, s_vact = 0;
+                if (!s_agc_init) { s_agc_init = 1;
+                    { const char* e = getenv("PS3_AGC_RATE"); float _ra = 0.0f, _rb = 0.0f;
+                      if (e && sscanf(e, "%f,%f", &_ra, &_rb) == 2 && _ra >= 0.0f && _ra <= 1.0f && _rb >= 0.0f && _rb <= 1.0f) { s_dn = _ra; s_up = _rb; } }
+                    { const char* e = getenv("PS3_AGC_LIMITS"); float _ra = 0.0f, _rb = 0.0f;
+                      if (e && sscanf(e, "%f,%f", &_ra, &_rb) == 2 && _ra > 0.0f && _rb > _ra) { s_lo = _ra; s_hi = _rb; } } }
+                if (want < s_lo) want = s_lo;
+                if (want > s_hi) want = s_hi;
+                { static int s_vh = -1; static unsigned long long s_vms = 1000ull, s_vlast = 0ull;
+                  if (s_vh < 0) { const char* e = getenv("PS3_AGC_VOICE_HOLD"); s_vh = 1; s_vms = 1000ull;
+                      if (e && *e) { unsigned long long v = strtoull(e, NULL, 10); s_vms = v; s_vh = (v > 0ull) ? 1 : 0; } }
+                  s_vact = 0;
+                  if (s_vh > 0) { unsigned long long now = ps3_system_time_us() / 1000ull;
+                      if (ps3_bgm_voice_active() > 0) s_vlast = now;
+                      if (s_vlast && now - s_vlast < s_vms) s_vact = 1; } }
+                { float _g0 = s_gain;   /* DIA 75u4 (A): subida limitada a PS3_AGC_UP_DB dB/s (padrao 4). O ganho
+                   * nao volta a subir junto com a musica (o "respirar" do boot 320); a descida
+                   * continua proporcional (rapida). */
+                {   /* DIA 75u5: SEM a regra "com voz ativa nao sobe" (75u3 B3: travou o ganho em 0,51 no
+                     * boot 321 e deixou as vozes a -38 dBFS). A subida so' comeca 2,5 s depois do
+                     * ultimo som "cheio" (PS3_AGC_HANG_MS; nao infla os intervalos entre falas) e
+                     * fica no maximo PS3_AGC_RISE_DB (6 dB) acima do que o trecho alto recente pede. */
+                  static int s_ag5 = 0; static unsigned long long s_loud_ms = 0ull, s_hang = 3500ull; static float s_rise = 1.41f;   /* DIA 75u7: hang 3500 ms e subida maxima 3 dB viram padrao (boots 324/327) */
+                  if (!s_ag5) { s_ag5 = 1; const char* _e5;
+                      _e5 = getenv("PS3_AGC_HANG_MS"); if (_e5 && *_e5) s_hang = strtoull(_e5, NULL, 10);
+                      _e5 = getenv("PS3_AGC_RISE_DB"); if (_e5 && *_e5) { float _r5 = (float)atof(_e5); if (_r5 >= 0.0f && _r5 <= 40.0f) s_rise = (float)pow(10.0, _r5 / 20.0); } }
+                  { unsigned long long _now5 = ps3_system_time_us() / 1000ull;
+                    if (want <= s_gain * 1.12f) s_loud_ms = _now5; }
+                  { static float s_hold = 1.0f;
+                    if (want < s_hold) s_hold += (want - s_hold) * 0.05f; else s_hold += (want - s_hold) * 0.0007f;
+                    if (want > s_hold * s_rise) want = s_hold * s_rise; }
+                  { unsigned long long _now5 = ps3_system_time_us() / 1000ull;
+                    if (want > s_gain && s_loud_ms && _now5 - s_loud_ms < s_hang) want = s_gain; }
+                }
+  s_gain += (want - s_gain) * ((want < s_gain) ? ((want < s_gain * 0.5f) ? s_dn : s_ds) : s_up);   /* DIA 75u7: desce rapido SO' quando passa 6 dB do alvo; silaba nao mexe no ganho */
+  if (s_gain > _g0) { static float _upc = -1.0f;
+      if (_upc < 0.0f) { float _db = 8.0f; const char* _ue = getenv("PS3_AGC_UP_DB");
+          if (_ue && *_ue) _db = (float)atof(_ue);
+          _upc = (_db > 0.0f) ? (float)((pow(10.0, _db / 20.0) - 1.0) / 187.5) : 1.0e9f; }
+      { float _mx = _g0 * _upc; if (s_gain - _g0 > _mx) s_gain = _g0 + _mx; } }
+      if (s_gain < _g0) { static float _dnc = -1.0f; if (_dnc < 0.0f) _dnc = (float)((1.0 - pow(10.0, -24.0 / 20.0)) / 187.5);   /* DIA 75u5 (D): descida limitada a 24 dB/s */
+            { float _mx = _g0 * _dnc; if (_g0 - s_gain > _mx) s_gain = _g0 - _mx; } } }
+                /* DIA 75h3 [AGCE]: ganho EFETIVO no momento da aplicacao --
+                 * o suavizado ainda esta' alto no 1o bloco de um ataque
+                 * forte apos telas baixas; com min(suavizado, 0.9/pk) o
+                 * pico do bloco nunca passa de 0.9 (sem distorcao). */
+                float _ge = s_gain;
+                { float capi = 0.9f / pk;   /* DIA 75u5 (D): limitador com release suave (~107 ms) em vez do min por bloco */
+                  static float s_lim = 1.0f;
+                  if (capi < s_lim) s_lim = capi; else if (s_lim < s_gain) s_lim += (s_gain - s_lim) * 0.05f;   /* DIA 75u6: relaxa em direcao ao ganho do AGC (o 75u5 ia a 1,0 e travava tudo em <= 1,0) */
+                  if (_ge > s_lim) _ge = s_lim; }
+                static unsigned _ag = 0;
+                if ((_ag++ % 188u) == 0)
+                    fprintf(stderr, "[cellAudio] [AGC] rms=%.4f env=%.4f gain=%.2f eff=%.2f want=%.2f pk=%.3f voz=%c\n",
+                            (float)rms, (float)s_env, s_gain, _ge, want, pk, s_vact ? 's' : 'n');   /* DIA 75u3 (B4): voz ativa s/n */
+                for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
+                    float v = s_mix_buffer[i] * _ge;
+                    if (v > 0.95f) v = 0.95f;
+                    if (v < -0.95f) v = -0.95f;
+                    s_mix_buffer[i] = v; }
+              }
+          }
+      } }
     /* Clip to [-1.0, 1.0] */
     for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
         if (s_mix_buffer[i] > 1.0f) s_mix_buffer[i] = 1.0f;
@@ -718,27 +847,61 @@ static float audio_mix_peak(void)
 }
 
 /* AUDIO_WAV=<file>: append the final mix as raw f32le stereo 48 kHz
- * (ffmpeg -f f32le -ar 48000 -ac 2 -i <file>). */
+ * (ffmpeg -f f32le -ar 48000 -ac 2 -i <file>).
+ * AUDIO_WAV_SEC=<s>: tamanho de cada janela (default 10 s = ~1875 blocos de
+ * 256 frames a 48 kHz) — sem cap, o boot inteiro viraria ~460 MB de f32le.
+ * AUDIO_WAV_SKIP=<blocos>: descarta os primeiros N blocos antes de abrir a
+ * primeira janela (1 bloco = 256 frames = 5,33 ms). O início do boot é o logo,
+ * mudo de verdade (dia 43: os 10 s puros do dump eram silêncio legítimo).
+ * AUDIO_WAV_SEGS=<n>: grava n janelas CONSECUTIVAS de AUDIO_WAV_SEC, cada uma
+ * em <file>_000, <file>_001... — cobre o título sem depender do relógio do
+ * boot (dia 44: o build otimizado muda o timing, então SKIP sozinho é chute).
+ * Sem SKIP e sem SEGS o comportamento é o do dia 43: um arquivo só. */
 static void audio_dump_mix(void)
 {
     static FILE* wf = (FILE*)-1;
-    static unsigned long wav_n = 0;
-    static unsigned long wav_max = 0;
+    static char wav_base[1024];
+    static unsigned long wav_n = 0;      /* blocos gravados na janela atual */
+    static unsigned long wav_max = 0;    /* blocos por janela */
+    static unsigned long wav_skip = 0;   /* blocos a descartar antes da 1a */
+    static unsigned wav_seg = 0, wav_segs = 1;
     if (wf == (FILE*)-1) {
-        const char* e = getenv("AUDIO_WAV"); wf = e ? fopen(e, "wb") : NULL;
-        /* FIX dia 43: AUDIO_WAV_SEC limita o despejo (default 10 s = ~1875
-         * blocos de 256 frames a 48 kHz) — sem cap, o boot inteiro viraria
-         * ~460 MB de f32le. */
-        { const char* s = getenv("AUDIO_WAV_SEC");
-          wav_max = s ? (unsigned long)(atof(s) * 187.5) : 1875ul; }
-    }
-    if (wf) {
-        fwrite(s_mix_buffer, sizeof(float), CELL_AUDIO_BLOCK_SAMPLES * 2, wf);
-        if (++wav_n >= wav_max) {
-            fclose(wf); wf = NULL;
-            fprintf(stderr, "[cellAudio] AUDIO_WAV fechado apos %lu blocos "
-                            "(~%lu ms)%c", wav_n, wav_n * 16ul / 3ul, 10);
+        const char* e = getenv("AUDIO_WAV");
+        const char* s = getenv("AUDIO_WAV_SEC");
+        const char* p = getenv("AUDIO_WAV_SKIP");
+        const char* n = getenv("AUDIO_WAV_SEGS");
+        int segs = n ? atoi(n) : 1;
+        wf = NULL;
+        wav_base[0] = 0;
+        /* FIX dia 43: AUDIO_WAV_SEC limita o despejo (default 10 s). */
+        wav_max = s ? (unsigned long)(atof(s) * 187.5) : 1875ul;
+        wav_skip = p ? (unsigned long)atoi(p) : 0ul;
+        wav_segs = segs > 0 ? (unsigned)segs : 1u;
+        if (e && *e) {
+            strncpy(wav_base, e, sizeof(wav_base) - 1);
+            wav_base[sizeof(wav_base) - 1] = 0;
         }
+        fprintf(stderr, "[cellAudio] AUDIO_WAV base=%s skip=%lu janela=%lu blocos x%u\n",
+                        wav_base, wav_skip, wav_max, wav_segs);
+    }
+    if (!wav_base[0]) return;
+    if (wav_skip) { wav_skip--; return; }
+    if (!wf) {
+        char nome[1120];
+        if (wav_segs > 1) snprintf(nome, sizeof nome, "%s_%03u", wav_base, wav_seg);
+        else snprintf(nome, sizeof nome, "%s", wav_base);
+        wf = fopen(nome, "wb");
+        wav_n = 0;
+        fprintf(stderr, "[cellAudio] AUDIO_WAV janela %u/%u -> %s (%s)\n",
+                        wav_seg + 1, wav_segs, nome, wf ? "aberta" : "FALHOU");
+        if (!wf) { wav_base[0] = 0; return; }
+    }
+    fwrite(s_mix_buffer, sizeof(float), CELL_AUDIO_BLOCK_SAMPLES * 2, wf);
+    if (++wav_n >= wav_max) {
+        fclose(wf); wf = NULL;
+        fprintf(stderr, "[cellAudio] AUDIO_WAV fechado apos %lu blocos "
+                        "(~%lu ms)%c", wav_n, wav_n * 16ul / 3ul, 10);
+        if (++wav_seg >= wav_segs) wav_base[0] = 0;
     }
 }
 
@@ -812,6 +975,46 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
                 q0.QuadPart = now.QuadPart -
                     (long long)(blocks * CELL_AUDIO_BLOCK_SAMPLES * qf.QuadPart / CELL_AUDIO_SAMPLE_RATE);
         }
+        /* DIA 75u3 [AHOLD] (PS3_AUDIO_FLIP_HOLD=<ms>, default 0 = DESLIGADO):
+         * o relogio de cena do jogo e' o read_index, que so' anda quando esta
+         * thread consome um bloco. Sem flip concluido ha' mais de HOLD ms a
+         * tela esta presa (quadro longo, [FLIP-WD]): a thread espera sem
+         * consumir, ate' o proximo flip ou no maximo PS3_AUDIO_FLIP_MAX ms
+         * (default 400) por episodio. Episodio novo exige um flip NOVO depois
+         * do anterior (tela parada sem flip -- loading, tela 2D -- nao trava
+         * o jogo). Nunca segura antes do 1o flip. */
+        { static int _ah_init = 0, _ah_on = 0, _ah_in = 0;
+          static unsigned long long _ah_hold = 0ull, _ah_max = 400ull, _ah_flip = 0ull, _ah_t0 = 0ull;
+          static unsigned _ah_n = 0;
+          if (!_ah_init) { _ah_init = 1;
+              const char* e = getenv("PS3_AUDIO_FLIP_HOLD");
+              if (e && *e) _ah_hold = strtoull(e, NULL, 10);
+              e = getenv("PS3_AUDIO_FLIP_MAX");
+              if (e && *e) _ah_max = strtoull(e, NULL, 10);
+              if (_ah_max < 1ull) _ah_max = 1ull;
+              _ah_on = (_ah_hold > 0ull);
+              if (_ah_on && _ah_n < 400u) { _ah_n++;
+                  fprintf(stderr, "[cellAudio] [AHOLD] ligado: hold=%llu ms max=%llu ms\n", _ah_hold, _ah_max); } }
+          if (_ah_on) {
+              unsigned long long _fl = cellGcmLastFlipMs();
+              unsigned long long _now = ps3_system_time_us() / 1000ull;
+              int _hold = (_fl != 0ull && _now > _fl + _ah_hold);
+              if (_hold && !_ah_in) {
+                  if (_fl != _ah_flip) { _ah_in = 1; _ah_t0 = GetTickCount64(); }   /* episodio novo: houve flip desde o ultimo */
+                  else _hold = 0; }   /* ja esperou o teto neste intervalo sem flip */
+              if (_hold) {
+                  unsigned long long _el = GetTickCount64() - _ah_t0;
+                  if (_el < _ah_max) { Sleep(1); continue; }
+                  _ah_in = 0; _ah_flip = _fl;   /* teto: volta a consumir ate' o proximo flip */
+                  if (_ah_n < 400u) { _ah_n++;
+                      fprintf(stderr, "[cellAudio] [AHOLD] esperou %llu ms sem flip (idade %llu ms; teto %llu ms)\n",
+                              _el, _now - _fl, _ah_max); }
+              } else if (_ah_in) {   /* o flip chegou durante a espera */
+                  _ah_in = 0;
+                  if (_ah_n < 400u) { _ah_n++;
+                      fprintf(stderr, "[cellAudio] [AHOLD] esperou %llu ms ate' o flip (idade %llu ms)\n",
+                              GetTickCount64() - _ah_t0, _now - _fl); } } } }
+
         blocks++;
         /* Mix and submit one block */
         audio_mix_one_block();
@@ -1239,11 +1442,21 @@ s32 cellAudioAddData(u32 portNum, const float* src, u32 samples, float volume)
      * do EA sem vm_read32 por palavra. O ring PERMANECE big-endian: o mixing
      * lê com ld_be_f32, então cada sample volta ao formato BE na gravação
      * (host float puro aqui reproduz o bug LBP: denormal noise -> clip). */
+    /* FIX dia 44c: peak do bloco convertido -- o "silent %" dos dias 42/43
+     * media denormal como conteudo (o dump audio44.wav_* provou mix VAZIO:
+     * peak 0.0000 em 15 janelas de 20 s). O peak AQUI decide se o silencio
+     * vem da FONTE (dados BE do jogo, ex.: mixer do client CRI no-op) ou do
+     * caminho de mix do HLE. */
+    float addpk = 0.0f;
     {
         const u8* gs = vm_base + src_ea;
         u32 total = samples * nch;
-        for (u32 i = 0; i < total; i++)
-            st_be_f32(&dst[i], ld_be_f32((const float*)(gs + 4u * i)) * volume);
+        for (u32 i = 0; i < total; i++) {
+            float v = ld_be_f32((const float*)(gs + 4u * i)) * volume;
+            st_be_f32(&dst[i], v);
+            float a = v < 0 ? -v : v;
+            if (a > addpk) addpk = a;
+        }
     }
 
     port->write_index++;
@@ -1256,10 +1469,10 @@ s32 cellAudioAddData(u32 portNum, const float* src, u32 samples, float volume)
         static unsigned _n = 0;
         _n++;
         if (_n == 1 || (_n % 188u) == 0)
-            fprintf(stderr, "[cellAudio] AddData(port=%u) blk=%u widx=%llu ridx=%llu vol=%.2f\n",
+            fprintf(stderr, "[cellAudio] AddData(port=%u) blk=%u widx=%llu ridx=%llu vol=%.2f peak=%.4f\n",
                     portNum, block_idx,
                     (unsigned long long)port->write_index,
-                    (unsigned long long)port->read_index, volume);
+                    (unsigned long long)port->read_index, volume, addpk);
     }
 
     return CELL_OK;

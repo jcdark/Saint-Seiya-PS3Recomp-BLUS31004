@@ -34,12 +34,27 @@ DEF_RE = re.compile(
     r"^(?!static)[A-Za-z_][\w \t\*]*?\b(_?(?:cell|sys|sce|_sys)\w+|(?:UTF|SJIS|EUCJP|SBCS|JIS|Latin|l10n_)\w+)\s*\([^;]*?\)\s*\{",
     re.M)
 
+# Handlers que recebem float: no ABI do PPU os argumentos de ponto flutuante
+# viajam em f1, f2, ... e o despachante generico so' repassa gpr[3..10] --
+# chamado por ele, o handler le lixo no lugar de cada float. Esses vao pelo
+# caminho de contexto, com um wrapper (<nome>_hle, definido no proprio .c da
+# biblioteca) que le o contexto e poe o retorno em gpr[3]. NID calculado do
+# nome REAL; o wrapper nunca e' registrado sozinho.
+# Patch do port (BLUS31004), dia 75n: o cellFontSetScalePoint recebia lixo no
+# tamanho do texto e o cellFontRenderCharGlyphImage na posicao do glifo.
+CTX_HLE = {
+    "cellFontSetScalePoint": "cellFontSetScalePoint_hle",
+    "cellFontRenderCharGlyphImage": "cellFontRenderCharGlyphImage_hle",
+}
+
 
 def scan(c_path):
     txt = open(c_path, encoding="latin1").read()
     out = []
     for m in DEF_RE.finditer(txt):
         name = m.group(1)
+        if name.endswith("_hle"):
+            continue    # wrapper de contexto (ver CTX_HLE)
         out.append((compute_nid(name), name))
     return out
 
@@ -132,13 +147,21 @@ def main():
         for _nid, name in regs:
             f.write(f"    void {name}(void);\n")
         f.write("}\n")
-        if any(name == 'cellSaveDataListAutoLoad' for _, name in regs):
+        nctx = [(nid, name) for nid, name in regs if name in CTX_HLE]
+        savedata = any(name == 'cellSaveDataListAutoLoad' for _, name in regs)
+        if nctx or savedata:
             f.write('struct ppu_context;\n')
-            f.write('extern "C" void ps3_savedata_list_auto_load(ppu_context*);\n')
+            for _nid, name in nctx:
+                f.write(f'extern "C" void {CTX_HLE[name]}(ppu_context*);\n')
+            if savedata:
+                f.write('extern "C" void ps3_savedata_list_auto_load(ppu_context*);\n')
             f.write('extern "C" void ps3_hle_register_ctx(unsigned, const char*, void (*)(ppu_context*));\n')
         f.write('extern "C" void ppu_hle_register_all(void) {\n')
         for nid, name in regs:
-            f.write(f'    ps3_hle_register(0x{nid:08X}u, "{name}", (void*){name});\n')
+            if name in CTX_HLE:
+                f.write(f'    ps3_hle_register_ctx(0x{nid:08X}u, "{name}", {CTX_HLE[name]});\n')
+            else:
+                f.write(f'    ps3_hle_register(0x{nid:08X}u, "{name}", (void*){name});\n')
         if any(name == 'cellSaveDataListAutoLoad' for _, name in regs):
             f.write('    ps3_hle_register_ctx(0x21425307u, "cellSaveDataListAutoLoad", ps3_savedata_list_auto_load);\n')
         f.write("}\n")

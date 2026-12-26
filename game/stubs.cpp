@@ -118,6 +118,17 @@ static LONG WINAPI relatar_crash_vep(PEXCEPTION_POINTERS ep)
         int dentro_arena = (ea >= base + 0x10000000); /* fora do modulo = suspeito */
         VirtualQuery((LPCVOID)ea, &mbi_ea, sizeof mbi_ea);
         VirtualQuery((LPCVOID)rip, &mbi_rip, sizeof mbi_rip);
+        /* FIX dia 69 (doc: ferramentas/patch_dia69.md): profundidade da pilha do HOST no
+         * momento da excecao (o boot 225 morreu de STATUS_STACK_OVERFLOW
+         * com a pilha de 1 MB da thread main cheia). Usa o Rsp do CONTEXTO
+         * faultado, nao o do proprio handler; fica antes do primeiro
+         * fprintf do crash para sobreviver com a pilha esgotada. */
+        { ULONG_PTR f69_lo = 0, f69_hi = 0;
+          GetCurrentThreadStackLimits(&f69_lo, &f69_hi);
+          fprintf(stderr, "[CRASH] pilha-host rsp=%p base=%p topo=%p tamanho=%llu KB usado=%llu KB\n",
+                  (void*)(ULONG_PTR)ep->ContextRecord->Rsp, (void*)f69_lo, (void*)f69_hi,
+                  (unsigned long long)((f69_hi - f69_lo) / 1024),
+                  (unsigned long long)((f69_hi - (ULONG_PTR)ep->ContextRecord->Rsp) / 1024)); }
         fprintf(stderr,
                 "\n[CRASH] exc=0x%08lX acesso=%s endereco=%p tid=%lu\n"
                 "[CRASH] base=%p | ExceptionAddress=%p (exe+0x%llX, estado=%08lX) | RIP=%p (exe+0x%llX, estado=%08lX)\n",
@@ -144,6 +155,12 @@ static LONG WINAPI relatar_crash_vep(PEXCEPTION_POINTERS ep)
 
 static const int _reg_crash_reporter = [] {
     AddVectoredExceptionHandler(0, relatar_crash_vep);
+    /* FIX dia 69 (doc: ferramentas/patch_dia69.md): reserva 256 KB no fundo da pilha desta
+     * thread para o handler do [CRASH] -- sem isto, num STATUS_STACK_OVERFLOW
+     * o handler morre antes de imprimir a cadeia do convidado (boot 225: 3
+     * linhas e silencio). As threads PPU do convidado ja fazem o mesmo
+     * (guest_host_thread.h). */
+    { ULONG f69g = 256u * 1024u; SetThreadStackGuarantee(&f69g); }
     return 0;
 }();
 #endif

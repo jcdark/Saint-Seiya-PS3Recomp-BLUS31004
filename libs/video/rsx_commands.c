@@ -493,7 +493,15 @@ static inline void rsx_vp_const_word(rsx_state* state, u32 reg_offset, u32 data)
         { static int _en=-1; if(_en<0){const char*e=getenv("TCONST_DBG");_en=e?1:0;}
           static int _n=0;
           static int _max=-1; if(_max<0){const char*m=getenv("TCONST_MAX");_max=m?atoi(m):64;}
-          int _hit = _en && (getenv("TCONST_ALL") ? (_n<_max) : (slot>=12 && slot<=30 && _n<400));
+          static int _lo=-1, _hi=-1;
+          if (_lo<0){const char*l=getenv("TCONST_LO");const char*h=getenv("TCONST_HI");
+                     _lo=l?atoi(l):12;_hi=h?atoi(h):30;}
+          /* so' as 4 primeiras escritas por slot: sem isso a UI (que
+           * reescreve os mesmos slots centenas de vezes por frame) esgota o
+           * cap antes das constantes de osso da tela de loading */
+          static u32 _sc[512];
+          int _hit = _en && (_n < _max) && (getenv("TCONST_ALL") ? 1 : (slot>=_lo && slot<=_hi)) && _sc[slot & 511] < 4;
+          if (_hit) _sc[slot & 511]++;
           if(_hit){ _n++; fprintf(stderr,"[TCONST] load=%u slot=%u lane=%u = %.4f\n", state->transform_constant_load, slot, lane, f); } }
         state->vertex_constants[slot][lane] = f;
         { static int _sq=0, _e=-1; if (_e < 0) _e = getenv("SEQ_DBG") ? 1 : 0; if (_e && slot==256 && lane==0 && PS3_LOG_FIRST(_sq, 500))

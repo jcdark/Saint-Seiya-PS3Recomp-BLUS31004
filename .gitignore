@@ -4,3 +4,5 @@ lift/
 
 # cache python
 __pycache__/
+# arvore de build otimizada do port (exe ~440 MB e objetos; GitHub limita 100 MB/arquivo)
+game/build_opt/

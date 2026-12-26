@@ -61,14 +61,30 @@
  * -----------------------------------------------------------------------*/
 
 #define FRAME_COUNT         2   /* double buffering */
-#define MAX_VERTICES    393216  /* per-frame vertex buffer (dbgfont submits
-                                 * ~7.5k verts/frame; leave generous headroom) */
-#define VP_MAX_INDICES  (1u << 21)  /* per-frame index buffer of indexed VP draws, x2 parity */
-#define MAX_DRAWS         2048  /* per-frame draw records. Sized from the
+#define MAX_VERTICES   1572864  /* per-frame vertex buffer (dbgfont submits
+                                 * ~7.5k verts/frame; leave generous headroom).
+                                 * FIX dia 75i: 393216 -> 786432. O fundo 3D do
+                                 * menu de Saint Seiya pede ~383k verts por frame;
+                                 * as ~140 chamadas de draw da UI que o jogo faz
+                                 * DEPOIS, no mesmo lote, nao achavam espaco no
+                                 * vp_vb e eram truncadas para ZERO vertices
+                                 * (descartadas) -- as opcoes do menu principal
+                                 * nunca chegavam a ser desenhadas.
+                                 * FIX dia 75n: 786432 -> 1572864 (pedido do
+                                 * dono: expandir mais a memoria como teste;
+                                 * vp_vb passa de 384 para 768 MB). */
+#define VP_MAX_INDICES  (1u << 22)  /* per-frame index buffer of indexed VP draws, x2 parity.
+                                     * FIX dia 75n: 2^21 -> 2^22 (32 MB) */
+#define MAX_DRAWS         8192  /* per-frame draw records. Sized from the
                                  * measured worst case (~1841, FRAME_BUDGET);
                                  * the per-draw constant buffer is
                                  * VP_CB_STRIDE * MAX_DRAWS * 2 bytes, so 16384
-                                 * asked for a 264 MB upload allocation. */
+                                 * asked for a 264 MB upload allocation.
+                                 * FIX dia 75n: 2048 -> 4096 (vp_cb 69 MB).
+                                 * FIX dia 75l: o menu do BLUS31004 nas
+                                 * sub-telas pede MAIS de 4096 (frames com o
+                                 * lote cravado em 4096 = truncamento, boot
+                                 * 273 [HITCH]) -> 8192 (vp_cb 138 MB). */
 /* Per-draw VP constant-buffer slot: vp_c[512] + posscale + posoffset
  * (514 vec4 = 8224 B) rounded up to D3D12's 256-byte CBV alignment.
  * Constants are snapshotted at RECORD time -- wave's passes each set their
@@ -219,8 +235,8 @@ typedef struct {
     u32 last_frame;     /* frame_count when last referenced: the slot least
                          * recently used is the one given to a new texture */
 } VPTexSlot;
-/* Distinct textures uploadable per frame. */
-#define VP_TEX_SLOTS 256
+/* Distinct textures uploadable per frame. FIX dia 75n: 256 -> 1024. */
+#define VP_TEX_SLOTS 1024
 /* Guest texture uploads are staged in one persistently mapped upload buffer,
  * a part per frame in flight, reset when that frame's command allocator is
  * (the GPU has finished its copies by then). A committed upload buffer per
@@ -664,6 +680,246 @@ static u32    s_lock_n  = 0;
  * Win32 window
  * -----------------------------------------------------------------------*/
 
+/* [DIA73] Pedidos do dono (depois do boot 230): indicador de CENA na barra
+ * de titulo, menu do aplicativo com Reset e jogo na resolucao original.
+ *
+ * Cena: um numero que muda quando o jogo troca de tela, para o dono dizer
+ * "cena N falta X". Sinais baratos, sem tocar o jogo:
+ *   - NIVEL DE DRAWS da tela. O jogo roda a meia taxa dos presents (um
+ *     present com draws, o seguinte vazio, com draws=0): so' os frames com
+ *     draws medem. O nivel e' uma media movel (metade do anterior, metade do
+ *     draws) e a cena tem um nivel de referencia; se o nivel fica fora de
+ *     [2/3, 3/2] da referencia por SCENE_HOLD_MS seguidos, e' cena nova e a
+ *     referencia passa a ser o nivel atual. Medido no boot 230: titulo 2 ->
+ *     49 -> 579 (menu) -> 2 (filme) -> 5 -> 12 -> 572 -> 558 (jogo 3D). A
+ *     oscilacao dentro da tela (46/49, 558..631) fica dentro da faixa.
+ *   - abertura e fechamento de filme .usm (contadores do FS do runtime):
+ *     cada um e' uma cena nova e zera a referencia.
+ * Cada mudanca vai para o log como "[SCENA] cena N t=... motivo=...". A
+ * logica pura (scene_update, scene_draws, scene_title) e' testada em
+ * ferramentas/dia73_cxxtest antes do build. */
+extern unsigned g_fs_usm_opens, g_fs_usm_closes;   /* runtime/ppu/ppu_fs.cpp */
+extern char g_fs_usm_name[40];
+
+#define SCENE_HOLD_MS   1500u   /* tempo fora da faixa para contar como cena nova */
+#define SCENE_MIN_OUT   8u      /* e no minimo este numero de frames medidos fora */
+#define SCENE_EMPTY_MAX 4u      /* mais presents vazios seguidos que isso: draws = 0 */
+
+typedef struct {
+    unsigned number;      /* cena atual (1 = a primeira tela) */
+    unsigned usm_opens, usm_closes;
+    int started;          /* contadores de filme ja' adotados */
+    int have;             /* 1 = ha nivel de referencia */
+    double ema, ref;      /* nivel suavizado e nivel de referencia da cena */
+    unsigned t_in;        /* instante (ms) do ultimo frame medido DENTRO da faixa */
+    unsigned n_out;       /* frames medidos seguidos FORA da faixa */
+    unsigned empty;       /* presents vazios (draws=0) seguidos */
+    int changed;          /* 1 nesta frame: cena nova */
+    const char* why;
+} scene_counter;
+
+static void scene_init(scene_counter* sc)
+{
+    memset(sc, 0, sizeof *sc);
+    sc->number = 1; sc->why = "inicio";
+}
+
+static void scene_bump(scene_counter* sc, const char* why)
+{
+    sc->number++; sc->changed = 1; sc->why = why;
+}
+
+static void scene_update(scene_counter* sc, u32 draws, unsigned usm_opens, unsigned usm_closes, unsigned ms)
+{
+    sc->changed = 0;
+    if (!sc->started) {            /* 1a chamada: adota os contadores sem contar */
+        sc->started = 1; sc->usm_opens = usm_opens; sc->usm_closes = usm_closes;
+    }
+    if (usm_opens != sc->usm_opens) {
+        sc->usm_opens = usm_opens; sc->have = 0;
+        scene_bump(sc, "filme aberto");
+        return;
+    }
+    if (usm_closes != sc->usm_closes) {
+        sc->usm_closes = usm_closes; sc->have = 0;
+        scene_bump(sc, "filme fechado");
+        return;
+    }
+    if (!draws) { sc->empty++; return; }   /* present vazio: nada a medir */
+    sc->empty = 0;
+    if (!sc->have) {               /* 1o frame medido (ou o 1o depois de um filme) */
+        sc->have = 1; sc->ema = sc->ref = (double)draws; sc->t_in = ms; sc->n_out = 0;
+        return;
+    }
+    sc->ema = 0.5 * (sc->ema + (double)draws);
+    const int fora = sc->ema * 3.0 > sc->ref * 4.0 || sc->ema * 4.0 < sc->ref * 3.0;
+    if (!fora) { sc->t_in = ms; sc->n_out = 0; return; }
+    sc->n_out++;
+    if (ms - sc->t_in < SCENE_HOLD_MS || sc->n_out < SCENE_MIN_OUT) return;
+    sc->ref = sc->ema; sc->t_in = ms; sc->n_out = 0;
+    scene_bump(sc, draws <= 20u ? "tela 2D" : (draws <= 300u ? "tela media" : "tela 3D"));
+}
+
+/* Draws mostrado na barra: o nivel estavel (o bruto alterna 0/X a cada present). */
+static unsigned scene_draws(const scene_counter* sc)
+{
+    return (sc->have && sc->empty < SCENE_EMPTY_MAX) ? (unsigned)(sc->ema + 0.5) : 0u;
+}
+
+/* Titulo da janela: base | cena N [filme X] | FPS | draws | resolucao. */
+static void scene_title(char* dst, size_t n, const char* base, unsigned number,
+                        unsigned usm_opens, unsigned usm_closes, const char* film,
+                        double fps, unsigned draws, u32 w, u32 h)
+{
+    const int filme = (usm_opens > usm_closes) && film && film[0];
+    snprintf(dst, n, "%s | cena %u%s%s%s | FPS: %.2f | draws: %u | %ux%u", base, number,
+             filme ? " [filme " : "", filme ? film : "", filme ? "]" : "",
+             fps, draws, w, h);
+}
+
+static scene_counter s_scene;
+static ULONGLONG s_scene_t0 = 0;
+
+static void scene_step(void)
+{
+    if (!s_scene_t0) { s_scene_t0 = GetTickCount64(); scene_init(&s_scene); }
+    scene_update(&s_scene, s_dbg_last_draws, g_fs_usm_opens, g_fs_usm_closes, (unsigned)GetTickCount64());
+    if (s_scene.changed) {
+        fprintf(stderr, "[SCENA] cena %u t=%.1fs motivo=%s draws=%u nivel=%u filme=%s\n", s_scene.number,
+                (double)(GetTickCount64() - s_scene_t0) / 1000.0, s_scene.why,
+                s_dbg_last_draws, scene_draws(&s_scene), g_fs_usm_name);
+        fflush(stderr);
+    }
+}
+
+/* [DIA73] Menu do aplicativo e tamanho da janela. */
+enum { ID_GAME_RESET = 1001, ID_GAME_EXIT = 1002, ID_WIN_1X = 1011, ID_WIN_2X = 1012, ID_WIN_FULL = 1013, ID_WIN_1080 = 1014 };
+static HMENU s_app_menu, s_app_menu_win;
+static int   s_win_mode = 1;                 /* 1 = 1:1, 2 = 2x, 3 = tela cheia, 4 = 1080p */
+static u32   s_win_w = 1280, s_win_h = 720;  /* backbuffer = resolucao original do jogo */
+
+/* [DIA73] Sem consciencia de DPI o Windows estica a janela em monitores com
+ * escala (> 100%) e a imagem sai borrada; com ela, o cliente 1280x720 sao
+ * pixels de verdade (a resolucao original do jogo, 1:1). */
+static void enable_dpi_awareness(void)
+{
+    typedef BOOL (WINAPI *fn_set_ctx)(HANDLE);
+    HMODULE u32m = GetModuleHandleA("user32.dll");
+    fn_set_ctx f = u32m ? (fn_set_ctx)(void*)(void(*)(void))GetProcAddress(u32m, "SetProcessDpiAwarenessContext") : NULL;
+    if (f && f((HANDLE)(INT_PTR)-4)) return;   /* PER_MONITOR_AWARE_V2 */
+    SetProcessDPIAware();
+}
+
+/* PS3_WINDOW=1x (padrao) | 2x | full : tamanho inicial da janela. */
+static int window_mode_from_env(void)
+{
+    const char* e = getenv("PS3_WINDOW");
+    if (!e || !*e) return 1;
+    if (!_stricmp(e, "2x")) return 2;
+    if (!_stricmp(e, "1080") || !_stricmp(e, "1080p")) return 4;
+    if (!_stricmp(e, "full") || !_stricmp(e, "fullscreen")) return 3;
+    return 1;
+}
+
+/* [DIA73] Tamanho da janela. O backbuffer e' sempre o do jogo (1280x720) e o
+ * DXGI o estica para a area cliente: 1:1 = resolucao original, pixel por
+ * pixel; 2x = o dobro (limitado a tela, na proporcao); tela cheia = janela
+ * sem borda cobrindo o monitor, como um console. */
+static void window_apply_mode(HWND hwnd, int mode, u32 w, u32 h)
+{
+    if (mode < 1 || mode > 4) mode = 1;
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) return;
+    const LONG mw = mi.rcMonitor.right - mi.rcMonitor.left, mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    const LONG aw = mi.rcWork.right - mi.rcWork.left, ah = mi.rcWork.bottom - mi.rcWork.top;
+    s_win_mode = mode;
+    if (mode == 3) {
+        SetWindowLongPtrA(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetMenu(hwnd, NULL);       /* em tela cheia a barra de menu cobriria o jogo */
+        SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mw, mh,
+                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+    } else {
+        double k = (mode == 4) ? 1.5 : (double)mode, ky;   /* 4 = 1080p: 1280*1.5 = 1920 */
+        if ((double)w * k > (double)(aw - 16) || (double)h * k > (double)(ah - 16)) {
+            k = (double)(aw - 16) / (double)w;      /* 2x nao cabe: o maior que couber */
+            ky = (double)(ah - 16) / (double)h;
+            if (ky < k) k = ky;
+            if (k < 1.0) k = 1.0;                   /* nunca menor que a original */
+        }
+        RECT r = { 0, 0, (LONG)(w * k), (LONG)(h * k) };
+        AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, TRUE, 0);
+        const LONG ww = r.right - r.left, wh = r.bottom - r.top;
+        LONG x = mi.rcWork.left + (aw - ww) / 2, y = mi.rcWork.top + (ah - wh) / 2;
+        if (x < mi.rcWork.left) x = mi.rcWork.left;
+        if (y < mi.rcWork.top) y = mi.rcWork.top;
+        SetWindowLongPtrA(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        SetMenu(hwnd, s_app_menu);
+        SetWindowPos(hwnd, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+    if (s_app_menu_win) {
+        CheckMenuItem(s_app_menu_win, ID_WIN_1X, mode == 1 ? MF_CHECKED : MF_UNCHECKED);
+        CheckMenuItem(s_app_menu_win, ID_WIN_1080, mode == 4 ? MF_CHECKED : MF_UNCHECKED);
+        CheckMenuItem(s_app_menu_win, ID_WIN_2X, mode == 2 ? MF_CHECKED : MF_UNCHECKED);
+        CheckMenuItem(s_app_menu_win, ID_WIN_FULL, mode == 3 ? MF_CHECKED : MF_UNCHECKED);
+    }
+}
+
+/* [DIA73] Reset: o jogo volta ao inicio sem fechar e reabrir o executavel a
+ * mao. Com o lancador em laco (que define PS3_RESET_FILE) basta criar o
+ * arquivo de aviso e sair: quem relanca e' o lancador. Sem o lancador, o
+ * proprio executavel relanca uma copia de si (mesma linha de comando, pasta
+ * e variaveis de ambiente) e sai. */
+static void ui_relaunch_at_exit(void)
+{
+    char cl[2048];
+    STARTUPINFOA si; PROCESS_INFORMATION pi;
+    const char* o = GetCommandLineA();
+    HANDLE ho = GetStdHandle(STD_OUTPUT_HANDLE);
+    const DWORD ft = ho ? GetFileType(ho) : FILE_TYPE_UNKNOWN;
+    /* Log indo para arquivo ou pipe (lancador, "> log"): a copia herda esse
+     * destino e nasce desacoplada do console, para sobreviver se a janela
+     * preta for fechada. Log no console (exe aberto direto): a copia fica no
+     * mesmo console, para o log nao sumir. */
+    const BOOL redir = (ft == FILE_TYPE_DISK || ft == FILE_TYPE_PIPE);
+    memset(&si, 0, sizeof si); memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    snprintf(cl, sizeof cl, "%s", o ? o : "");
+    if (redir) {
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = ho;
+        si.hStdError = ho;
+    }
+    if (CreateProcessA(NULL, cl, NULL, NULL, redir, (redir ? DETACHED_PROCESS : 0) | CREATE_NEW_PROCESS_GROUP,
+                       NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "[UI] RESET: novo processo criado (pid %lu)\n", (unsigned long)pi.dwProcessId);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    } else {
+        fprintf(stderr, "[UI] RESET: relancamento FALHOU (erro %lu)\n", (unsigned long)GetLastError());
+    }
+    fflush(stderr);
+}
+
+static void request_reset(HWND hwnd)
+{
+    if (MessageBoxA(hwnd, "Reiniciar o jogo do inicio?\nA sessao atual sera encerrada.",
+                    "ps3recomp - Reset", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDOK)
+        return;
+    fprintf(stderr, "[UI] RESET: pedido de reinicio (menu ou tecla F9)\n");
+    const char* flag = getenv("PS3_RESET_FILE");
+    if (flag && *flag) {
+        FILE* f = fopen(flag, "wb");
+        if (f) fclose(f);
+    } else {
+        atexit(ui_relaunch_at_exit);
+    }
+    fflush(stderr);
+    s_d3d.window_closed = 1;
+    DestroyWindow(hwnd);
+}
+
 static LRESULT CALLBACK d3d12_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -674,7 +930,24 @@ static LRESULT CALLBACK d3d12_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case ID_GAME_RESET: request_reset(hwnd); return 0;
+        case ID_GAME_EXIT: s_d3d.window_closed = 1; DestroyWindow(hwnd); return 0;
+        case ID_WIN_1X: case ID_WIN_2X: case ID_WIN_FULL: case ID_WIN_1080: {
+            int m = LOWORD(wp) == ID_WIN_1X ? 1 : (LOWORD(wp) == ID_WIN_2X ? 2 :
+                   (LOWORD(wp) == ID_WIN_1080 ? 4 : 3));
+            window_apply_mode(hwnd, m, s_win_w, s_win_h);
+            return 0;
+        }
+        }
+        return 0;
+    case 0x02E0: /* WM_DPICHANGED: [DIA73] janela mudou para um monitor com outra escala */
+        if (s_win_mode != 3) window_apply_mode(hwnd, s_win_mode, s_win_w, s_win_h);
+        return 0;
     case WM_KEYDOWN:
+        if (wp == VK_F9) { request_reset(hwnd); return 0; }      /* [DIA73] reset pelo teclado */
+        if (wp == VK_F11) { window_apply_mode(hwnd, s_win_mode == 3 ? 1 : 3, s_win_w, s_win_h); return 0; }   /* [DIA73] tela cheia */
         if (wp == VK_ESCAPE) {
             s_d3d.window_closed = 1;
             DestroyWindow(hwnd);
@@ -695,18 +968,34 @@ static HWND create_window(u32 width, u32 height, const char* title)
     wc.lpszClassName = "ps3recomp_d3d12";
     RegisterClassExA(&wc);
 
-    RECT wr = {0, 0, (LONG)width, (LONG)height};
-    AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
-
+    /* [DIA73] Consciencia de DPI, menu do aplicativo e tamanho 1:1 (resolucao
+     * original do jogo), centralizada na tela. */
+    enable_dpi_awareness();
+    s_win_w = width; s_win_h = height;
+    s_app_menu = CreateMenu();
+    s_app_menu_win = CreatePopupMenu();
+    {
+        HMENU mg = CreatePopupMenu();
+        AppendMenuA(mg, MF_STRING, ID_GAME_RESET, "&Reiniciar jogo (reset)\tF9");
+        AppendMenuA(mg, MF_STRING, ID_GAME_EXIT, "&Sair");
+        AppendMenuA(s_app_menu_win, MF_STRING, ID_WIN_1X, "&1:1  (resolucao original)");
+        AppendMenuA(s_app_menu_win, MF_STRING, ID_WIN_1080, "&1080p  (janela maior)");
+        AppendMenuA(s_app_menu_win, MF_STRING, ID_WIN_2X, "&2x");
+        AppendMenuA(s_app_menu_win, MF_STRING, ID_WIN_FULL, "&Tela cheia\tF11");
+        AppendMenuA(s_app_menu, MF_POPUP, (UINT_PTR)mg, "&Jogo");
+        AppendMenuA(s_app_menu, MF_POPUP, (UINT_PTR)s_app_menu_win, "&Janela");
+    }
     /* Keep the display awake (see rsx_null_backend.c). */
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-    return CreateWindowExA(
+    HWND hwnd = CreateWindowExA(
         0, "ps3recomp_d3d12",
         title ? title : "ps3recomp (D3D12)",
         WS_OVERLAPPEDWINDOW | WS_VISIBLE,
         CW_USEDEFAULT, CW_USEDEFAULT,
-        wr.right - wr.left, wr.bottom - wr.top,
-        NULL, NULL, GetModuleHandle(NULL), NULL);
+        (int)width, (int)height,
+        NULL, s_app_menu, GetModuleHandle(NULL), NULL);
+    if (hwnd) window_apply_mode(hwnd, window_mode_from_env(), width, height);
+    return hwnd;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1252,7 +1541,7 @@ static int init_d3d12(u32 width, u32 height)
         {
             D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
             hd.Type  = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-            hd.NumDescriptors = MAX_OFF_RTS;
+            hd.NumDescriptors = MAX_OFF_RTS + 1;   /* +1: HOLD do composite difido (dia 75b) */
             hr = s_d3d.device->lpVtbl->CreateDescriptorHeap(
                 s_d3d.device, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_d3d.rt_rtv_heap);
             if (FAILED(hr)) printf("[D3D12] offscreen RTV heap creation failed (0x%08lX)\n", hr);
@@ -1674,12 +1963,14 @@ static void cap_readback_write(ID3D12Resource* res, u32 w, u32 h, u32 dxgi,
     rb->lpVtbl->Release(rb);
 }
 
-static void rsx_capture_frame(u32 fi, u32 ndraws, u32 capidx)
+static void rsx_capture_frame(u32 fi, u32 ndraws, u32 capidx, int with_rts)
 {
     char dir[300]; const char* base = getenv("RSX_CAP_DIR");
     if (!base || !*base) base = "rsxcap";
     CreateDirectoryA(base, NULL);
-    snprintf(dir, sizeof dir, "%s/frame_%02u", base, capidx);
+    /* with_rts=0 (SONDA dia 75h, RSX_CAP_UI): so' backbuffer + manifesto, em ui_NNN */
+    if (with_rts) snprintf(dir, sizeof dir, "%s/frame_%02u", base, capidx);
+    else          snprintf(dir, sizeof dir, "%s/ui_%03u", base, capidx);
     CreateDirectoryA(dir, NULL);
     char path[512];
 
@@ -1756,12 +2047,109 @@ static void rsx_capture_frame(u32 fi, u32 ndraws, u32 capidx)
     snprintf(path, sizeof path, "%s/backbuffer.bmp", dir);
     cap_readback_write(s_d3d.render_targets[fi], s_d3d.width, s_d3d.height,
                        DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_PRESENT, fi, path);
-    for (int i = 0; i < MAX_OFF_RTS; i++) {
+    for (int i = 0; with_rts && i < MAX_OFF_RTS; i++) {
         OffRT* r = &s_d3d.off_rt[i];
         if (!r->res || !r->used) continue;
         snprintf(path, sizeof path, "%s/rt_%08X.bmp", dir, r->off);
         cap_readback_write(r->res, r->w, r->h, r->dxgi, r->st, fi, path);
     }
+    /* SONDA dia 75j: RSX_CAP_TEX=<frames> -- para cada textura distinta
+     * (t0..t3) amarrada pelos draws de DISPLAY do frame capturado: amostra do
+     * conteudo na memoria do convidado + slot de upload na GPU, e gravacao da
+     * textura JA' DECODIFICADA da GPU (tex_opNNN_<raw>.bmp). Diz se o que
+     * falta na tela e' texto vazio no convidado ou upload/decodificacao. */
+    { static int ct_on = -1, ct_frames = 0;
+      if (ct_on < 0) { const char* e = getenv("RSX_CAP_TEX"); ct_on = e ? atoi(e) : 0; ct_frames = ct_on; }
+      if (ct_on && ct_frames > 0 && with_rts) {
+          extern uint8_t* vm_base;
+          u32 seen[64][4]; int nseen = 0;
+          if (vm_base) {
+              ct_frames--;
+              for (u32 d = 0; d < ndraws && d < MAX_DRAWS && nseen < 64; d++) {
+                  const D3D12DrawRecord* r = &s_d3d.draws[d];
+                  if (r->is_clear || r->is_blit || r->rt_off != 0) continue;
+                  for (int u = 0; u < 4 && nseen < 64; u++) {
+                      if (!r->tex[u].set || !r->tex[u].off || !r->tex[u].w || !r->tex[u].h) continue;
+                      int dup = 0;
+                      for (int k = 0; k < nseen; k++)
+                          if (seen[k][0] == r->tex[u].off && seen[k][1] == r->tex[u].w &&
+                              seen[k][2] == r->tex[u].h && seen[k][3] == r->tex[u].fmt) { dup = 1; break; }
+                      if (dup) continue;
+                      seen[nseen][0] = r->tex[u].off; seen[nseen][1] = r->tex[u].w;
+                      seen[nseen][2] = r->tex[u].h; seen[nseen][3] = r->tex[u].fmt; nseen++;
+                      u32 nb = r->tex[u].w * r->tex[u].h * 4u; if (nb > 0x400000u) nb = 0x400000u;
+                      u32 nz = 0, ns = 0; u32 step = nb / 4096u; if (!step) step = 4;
+                      for (u32 i = 0; i + 3 < nb; i += step) {
+                          u32 v; memcpy(&v, vm_base + r->tex[u].off + i, 4); if (v) nz++; ns++;
+                      }
+                      int slot = -1;
+                      for (int i = 0; i < VP_TEX_SLOTS; i++) {
+                          const VPTexSlot* c = &s_d3d.vp_tex[i];
+                          if (c->res && c->key == r->tex[u].off && c->w == r->tex[u].w &&
+                              c->h == r->tex[u].h && c->fmt == r->tex[u].fmt) { slot = i; break; }
+                      }
+                      { const u32 bf = r->tex[u].fmt & 0x9Fu;
+                        fprintf(stderr, "[CAPTEX] op%03u t%d raw=0x%08X %ux%u fmt=0x%02X n=%u fp=0x%08X | convidado nz=%u/%u | slot=%d%s%c",
+                                d, u, r->tex[u].raw, r->tex[u].w, r->tex[u].h, r->tex[u].fmt, r->vertex_count,
+                                r->fp_addr, nz, ns, slot, slot >= 0 ? "" : " (SEM upload)", 10);
+                        /* FIX dia 75k: a leitura de volta do slot na GPU derrubava o
+                         * dispositivo (os frames seguintes saiam sem BMP). Grava agora
+                         * os bytes CRUS do convidado, so' no 1o frame capturado; a
+                         * desswizzleacao fica fora (ferramentas/dia75k_tex.py). */
+                        { static int ct_first = 1;
+                          if (ct_first && bf != 0x81u && r->tex[u].off + nb <= 0xE0000000u) {
+                              snprintf(path, sizeof path, "%s/tex_%08X_%ux%u_f%02X.bin", dir, r->tex[u].raw,
+                                       r->tex[u].w, r->tex[u].h, r->tex[u].fmt);
+                              FILE* tf = fopen(path, "wb");
+                              if (tf) { fwrite(vm_base + r->tex[u].off, 1, nb, tf); fclose(tf); }
+                          } } }
+                  }
+              }
+          }
+          /* SONDA dia 75k: vertices dos draws de display do 1o frame capturado
+           * (slots de atributo nao nulos de a0..a15 nos 3 primeiros vertices:
+           * posicao, UV, cor/alfa) -- diz se o rotulo invisivel tem geometria
+           * degenerada, UV fora do atlas ou alpha zero. O buffer da paridade
+           * deste frame ainda esta intacto (a captura roda antes do proximo
+           * frame da mesma paridade). */
+          { static int ct_vtx = -1;
+            if (ct_vtx < 0) { const char* e = getenv("RSX_CAP_VTX_ALL"); ct_vtx = e ? atoi(e) : 1; }
+            /* FIX dia 75n: RSX_CAP_VTX_ALL=<N> repete a sonda em N frames
+             * capturados (era so' no 1o, e a posicao dos elementos alguns
+             * segundos depois nunca era vista). */
+            if (ct_vtx > 0 && s_d3d.vp_vb_mapped) {
+                ct_vtx--;
+                const u32 par = (u32)(s_d3d.vp_parity ^ 1);
+                /* SONDA dia 75n: quanto de cada limite por frame o jogo usa
+                 * realmente (vertices, indices, draws, slots de textura). */
+                { u32 nslot = 0;
+                  for (int _i = 0; _i < VP_TEX_SLOTS; _i++) nslot += (s_d3d.vp_tex[_i].used != 0);
+                  fprintf(stderr, "[MEMUSE] frame %llu: vertices %u/%u, indices %u/%u, draws %u/%u, slots de textura %u/%u%c",
+                          (unsigned long long)s_d3d.frame_count, s_d3d.vp_vb_offset / 256u, (u32)MAX_VERTICES,
+                          s_d3d.vp_ib_offset, VP_MAX_INDICES, ndraws, (u32)MAX_DRAWS,
+                          nslot, (u32)VP_TEX_SLOTS, 10); }
+                for (u32 d = 0; d < ndraws && d < MAX_DRAWS; d++) {
+                    const D3D12DrawRecord* r = &s_d3d.draws[d];
+                    if (r->is_clear || r->is_blit || r->rt_off != 0 || !r->is_vp || r->vertex_count < 3) continue;
+                    const float* vb = (const float*)((const u8*)s_d3d.vp_vb_mapped
+                        + (u64)par * MAX_VERTICES * 256 + r->vb_byte_offset);
+                    fprintf(stderr, "[CAPVTX] op%03u n=%u t0=0x%08X %ux%u fp=0x%08X bk=0x%X",
+                            d, r->vertex_count, r->tex[0].raw, r->tex[0].w, r->tex[0].h,
+                            r->fp_addr, r->blend_key);
+                    for (u32 v = 0; v < 3u && v < r->vertex_count; v++) {
+                        int sh = 0;
+                        for (int s = 0; s < 16 && sh < 16; s++) {   /* FIX dia 75m: todos os slots (as UVs ficavam de fora) */
+                            const float* q = vb + ((size_t)v * 16 + (size_t)s) * 4u;
+                            if (q[0] == 0.f && q[1] == 0.f && q[2] == 0.f && q[3] == 0.f) continue;
+                            fprintf(stderr, " |v%u.s%d=(%.1f,%.1f,%.1f,%.1f)",
+                                    v, s, (double)q[0], (double)q[1], (double)q[2], (double)q[3]);
+                            sh++;
+                        }
+                    }
+                    fprintf(stderr, "%c", 10);
+                }
+            } }
+      } }
     printf("[RSXCAP] frame %llu -> %s (%u ops)\n",
            (unsigned long long)s_d3d.frame_count, dir, ndraws);
 }
@@ -1953,12 +2341,65 @@ static int vp_get_vs(const rsx_state* st)
       const u32 instrs = rsx_vp_program_size_instrs(vuc, vlen);
       if (instrs) vlen = instrs * 16u; }
     u32 hash = vp_hash_ucode(vuc, vlen);
+    /* BRANCH BITS (pose T): o MESMO ucode decompila DIFERENTE conforme
+     * SET_TRANSFORM_BRANCH_BITS -- o BRB do VP das personagens escolhe entre
+     * o caminho skinado (paleta c[104+3*osso], pesos em a1, indice em a7 x3)
+     * e o simples (MVP c[0..3] sem skinning). O draw engine keya seus
+     * shaders por esses bits (rsx_draw_engine.c), mas este cache decompilava
+     * sempre com os bits em 0: o BRB @0 saltava para o bloco SEM skinning e
+     * toda malha skinada saia em bind pose (pose "T") posicionada pelos
+     * constantes errados (invisivel/fora de tela). Setar os bits antes de
+     * decompilar e inclui-los na chave: variantes por bits coexistem. */
+    u32 vbits = 0;
+    { extern int rsx_vp_uses_branch_bits(const u8*, u32);
+      if (rsx_vp_uses_branch_bits(vuc, vlen)) vbits = st->transform_branch_bits; }
+    { extern void rsx_vp_set_branch_bits(u32);
+      rsx_vp_set_branch_bits(vbits); }
+    if (vbits) hash ^= vbits * 0x9E3779B9u + 0x9E3779B9u;
     for (int i = 0; i < s_d3d.vp_vs_n; i++)
         if (s_d3d.vp_vs[i].hash == hash) return i;
 
     static char hlsl[262144];
     int ni = rsx_vp_decompile(vuc, vlen, hlsl, sizeof hlsl);
-    if (ni <= 0) return -1;
+    if (ni <= 0) {
+        /* [VPDBFAIL] (pose T): metade das tentativas de compile falha aqui
+         * em silencio (so' programas impares viram slot no cache). Sem o
+         * motivo, nao da' para separar "ucode lixo" de "decompiler bug". */
+        static int _f = 0;
+        if (PS3_LOG_FIRST(_f, 8))
+            fprintf(stderr, "[VPDBFAIL] ni=%d vstart=%u ucode_bytes=%u prog_start=%u"
+                            " b0=%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%c",
+                    ni, vstart, st->vp_ucode_bytes, st->transform_program_start,
+                    vuc[0], vuc[1], vuc[2], vuc[3], vuc[4], vuc[5], vuc[6], vuc[7],
+                    vuc[8], vuc[9], vuc[10], vuc[11], vuc[12], vuc[13], vuc[14], vuc[15], 10);
+        return -1;
+    }
+    /* [VPDB] (pose T): um log por PROGRAMA distinto que o cache de VS
+     * decompila -- hash, instrucoes e as tres perguntas do skinning:
+     * txl = usa vertex texture fetch (hoje TXL devolve (0,0,0,0): o
+     * decompile passa vtex_mask=0); idxconst = usa constante indexada
+     * (paleta de ossos via ARL); flow = maquina de blocos (branch).
+     * VP_DUMPALL=1 grava o HLSL de cada programa em vp_prog_NNN.hlsl. */
+    { static int _db=-1, _all=-1, _n=0;
+      if (_db < 0) { const char* e = getenv("VPDB"); _db = e ? 1 : 0;
+                     const char* a = getenv("VP_DUMPALL"); _all = a ? 1 : 0; }
+      if (_db || _all) {
+          const int txl = strstr(hlsl, "rsx_vtex") ? 1 : 0;
+          const int idxc = strstr(hlsl, "& 511u") ? 1 : 0;
+          const int flow = strstr(hlsl, "_pc ==") ? 1 : 0;
+          if (PS3_LOG_FIRST(_n, 64))
+              fprintf(stderr, "[VPDB] prog=%d hash=%08X instrs=%d bytes=%u txl=%d idxconst=%d flow=%d bits=%u%c",
+                      _n, hash, ni, vlen, txl, idxc, flow, vbits, 10);
+          if (_all && _n < 64) {
+              char nome[64];
+              snprintf(nome, sizeof nome, "vp_prog_%03d.hlsl", _n);
+              FILE* f = fopen(nome, "w");
+              if (f) { fprintf(f, "/* VP prog=%d hash=%08X instrs=%d txl=%d idxconst=%d flow=%d bits=%u */%s%s",
+                              _n, hash, ni, txl, idxc, flow, vbits, hlsl, "\n");
+                       fclose(f); }
+          }
+          _n++;
+      } }
     if (getenv("VP_DUMP")) { static int _d=0; if (PS3_LOG_FIRST(_d, 4)) {
         FILE* f = fopen("vp2_dump.hlsl", _d==1 ? "w" : "a");
         if (f) { fprintf(f, "/* per-draw VS hash pending, %d instrs */%s%s", ni, hlsl, "\n"); fclose(f); } } }
@@ -2851,7 +3292,7 @@ static u32 rsx_remap_to_d3d(u32 c1, u32 basef)
 static u32 tex_csum(const u8* base, u32 nbytes)
 {
     u32 h = 2166136261u;
-    u32 step = nbytes > 4096u ? nbytes / 1024u : 4u;
+    u32 step = nbytes > 4096u ? nbytes / 1024u : 4u;   /* DIA 75o3: passo original de volta (o csum 4x mais denso do 75g3 custava fps); a revalidacao no re-bind do mesmo quadro segue */
     for (u32 i = 0; i + 3 < nbytes; i += step) {
         u32 w32; memcpy(&w32, base + i, sizeof w32);
         h ^= w32; h *= 16777619u;
@@ -2933,7 +3374,13 @@ static int vp_upload_tex_slot(u32 off, u32 w, u32 h, u32 fmt, int cube, u32 mips
         if (c->res && c->key == key_off && c->w == w && c->h == h && c->fmt == fmt
             && c->cube == cube && c->pitch == pitch_arg) {
             c->last_frame = s_d3d.frame_count;
-            if (c->used) return i;                /* already bound this frame */
+            if (c->used) {                        /* DIA 75g3 [G3TEX]: o re-bind do
+                /* mesmo quadro passava SEM conferir o conteudo; o gameplay
+                 * troca o skin no MESMO offset do atlas e o cache servia
+                 * pixels velhos (Mu manchado). Revalida; stale re-sobe. */
+                u32 nb0 = dxt ? (blkrow * blkrows) : (w * h * bpp);
+                if (TEX_CSUM(vm_base + c->off, nb0) == c->csum) return i;
+                slot = i; break; }
             { static int nocache = -1;            /* TEX_NOCACHE=1: always re-upload */
               if (nocache < 0) { const char* e = getenv("TEX_NOCACHE");
                                  nocache = e ? atoi(e) : 0; }
@@ -3052,6 +3499,61 @@ static int vp_upload_tex_slot(u32 off, u32 w, u32 h, u32 fmt, int cube, u32 mips
           }
           fprintf(stderr, "[TEXSRC]    data starts at off%+ld (level0=%u bytes)%c",
                   start_delta, w * h * bpp, 10); } } }
+    /* DIA 75i3 [DXTSV]: TEX_SAVE para DXT1 -- o atlas de skins e' fmt 0x86 e
+     * nao cai nas sondas B8/ARGB. Decodifica o conteudo que ESTE upload vai
+     * subir e grava BMP (ground-truth de "a VRAM guest esta' com o skin
+     * certo?"). Dedup por offset; limite 24 dumps (75p3; era 12); so' >= 1024 de largura. */
+    if (dxt && getenv("TEX_SAVE") && w >= 1024u && blkrow && blkrows) {
+        static u32 _dxoff[32]; static int _dxn = 0, _dxinit = 0;
+        if (!_dxinit) { _dxinit = 1; for (int _k = 0; _k < 32; _k++) _dxoff[_k] = 0xffffffffu; }
+        int _seen = 0;
+        for (int _k = 0; _k < 32; _k++) if (_dxoff[_k] == off) { _seen = 1; break; }
+        if (!_seen && _dxn < 24) {
+            _dxoff[_dxn & 31] = off; _dxn++;
+            char pn[128]; snprintf(pn, sizeof(pn), "texdxt_%08X_%ux%u_%02d.bmp", off, w, h, _dxn);
+            FILE* f = fopen(pn, "wb");
+            if (f) {
+                u32 rowb = w * 3, rowp = (rowb + 3) & ~3u;
+                u32 fsz = 54 + rowp * h;
+                u8 hd[54] = {'B','M'};
+                hd[2]=(u8)fsz; hd[3]=(u8)(fsz>>8); hd[4]=(u8)(fsz>>16); hd[5]=(u8)(fsz>>24);
+                hd[10]=54; hd[14]=40;
+                hd[18]=(u8)w; hd[19]=(u8)(w>>8); hd[22]=(u8)h; hd[23]=(u8)(h>>8);
+                hd[26]=1; hd[28]=24;
+                fwrite(hd, 1, 54, f);
+                const u8* sp = vm_base + off;
+                u8* row = (u8*)malloc(rowb);
+                for (int y = (int)h - 1; y >= 0; y--) {   /* BMP bottom-up */
+                    int by = y >> 2;
+                    for (u32 x = 0; x < w; x++) {
+                        int bx = (int)x >> 2;
+                        const u8* b = sp + (u64)by * blkrow + bx * 8;
+                        u32 e0 = b[0] | (b[1] << 8), e1 = b[2] | (b[3] << 8);
+                        u32 bits = b[4] | (b[5] << 8) | (b[6] << 16) | ((u32)b[7] << 24);
+                        u8 r0 = (u8)(((e0 >> 11) & 31) * 255 / 31), g0 = (u8)(((e0 >> 5) & 63) * 255 / 63), b00 = (u8)((e0 & 31) * 255 / 31);
+                        u8 r1 = (u8)(((e1 >> 11) & 31) * 255 / 31), g1 = (u8)(((e1 >> 5) & 63) * 255 / 63), b10 = (u8)((e1 & 31) * 255 / 31);
+                        int ix = (int)(x & 3), iy = (int)(y & 3);
+                        u32 code = (bits >> (2 * (iy * 4 + ix))) & 3;
+                        u8* px = row + x * 3;
+                        if (code == 0) { px[0]=b00; px[1]=g0; px[2]=r0; }
+                        else if (code == 1) { px[0]=b10; px[1]=g1; px[2]=r1; }
+                        else if (code == 2) {
+                            if (e1 > e0) { px[0]=(u8)((b00*2+b10)/3); px[1]=(u8)((g0*2+g1)/3); px[2]=(u8)((r0*2+r1)/3); }
+                            else { px[0]=(u8)((b00+b10)/2); px[1]=(u8)((g0+g1)/2); px[2]=(u8)((r0+r1)/2); }
+                        } else {
+                            if (e1 > e0) { px[0]=(u8)((b00+b10*2)/3); px[1]=(u8)((g0+g1*2)/3); px[2]=(u8)((r0+r1*2)/3); }
+                            else { px[0]=px[1]=px[2]=0; }
+                        }
+                    }
+                    fwrite(row, 1, rowb, f);
+                    { u8 z[3] = {0,0,0}; fwrite(z, 1, rowp - rowb, f); }
+                }
+                free(row);
+                fclose(f);
+                fprintf(stderr, "[TEX_SAVE] %s%c", pn, 10);
+            }
+        }
+    }
     if (slot < 0) slot = freeslot;
     if (slot < 0) return -1;
     VPTexSlot* t = &s_d3d.vp_tex[slot];
@@ -3549,6 +4051,90 @@ static void vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
                                              dr->fp_addr & ~0x3u);
             if (vm_base && foff != 0xFFFFFFFFu)
                 rsx_fp_extract_consts(vm_base + foff, 4096, &ts[20], 64);   /* fp_k[64] */
+            /* DIA 75q3 [FPC] (75r3: corrigido): o MATERIAL do fragment program
+             * no momento do draw -- constantes (fp_k[0..n-1], ts[20..]), unidades
+             * de textura que o programa amostra com a textura ligada em cada
+             * uma, blend (chave empacotada), alvo de render e o VP. Motivo
+             * (dia75_estado.md S42): as luzes do VP sao zero em toda cena e a
+             * cor nasce no FP; faltava saber QUAIS constantes e texturas cada
+             * programa usa em cada cena. So' vai para o log a tupla nova de
+             * (fp_addr, BYTES do ucode = codigo + constantes); o draw repetido
+             * para na 1a comparacao. uhash e' o hash do CODIGO sem constantes
+             * (rsx_fp_code_hash = identidade do PSO em vp_get_fp_pso).
+             * FPC=<n> = maximo de tuplas (ate 512) e no maximo 48 por programa:
+             * o desfoque do titulo troca de constantes a cada draw e, sem esse
+             * limite, esgotou a tabela antes do menu (boot 318). _fc_v guarda
+             * 256 floats = as 64 constantes vec4 de fp_k: com 64 floats a
+             * ultima tupla transbordava para as variaveis vizinhas (boot 318).
+             * Sonda: nao muda o que e' desenhado. */
+            { static int _fc_on = -1, _fc_max = 0, _fc_n = 0, _fc_last = -1, _fc_over = 0;
+              enum { FC_TUP = 512, FC_FLT = 256, FC_PER = 48 };
+              static u32 _fc_addr[FC_TUP], _fc_fh[FC_TUP], _fc_uh[FC_TUP], _fc_sz[FC_TUP];
+              static int _fc_nf[FC_TUP];
+              static float _fc_v[FC_TUP][FC_FLT];
+              static unsigned long long _fc_t0 = 0ull;
+              if (_fc_on < 0) { const char* _e = getenv("FPC"); _fc_on = (_e && *_e) ? 1 : 0;
+                if (_fc_on) { _fc_max = atoi(_e); if (_fc_max > FC_TUP) _fc_max = FC_TUP;
+                  fprintf(stderr, "[FPC] ligado (75r3): maximo %d tuplas (%d por programa), %d constantes vec4, %u KB%c",
+                          _fc_max, FC_PER, FC_FLT / 4, (unsigned)(sizeof _fc_v / 1024u), 10); } }
+              if (_fc_on && vm_base && foff != 0xFFFFFFFFu) {
+                if (_fc_n >= _fc_max) {
+                  if (!_fc_over) { _fc_over = 1;
+                    fprintf(stderr, "[FPC] maximo de tuplas (%d) atingido%c", _fc_max, 10); }
+                } else {
+                  const u8* _up = vm_base + foff;
+                  const u32 _sz = rsx_fp_program_size(_up, 4096);
+                  u32 _h = 2166136261u;
+                  u32 _i;
+                  for (_i = 0; _i < _sz; _i++) { _h ^= _up[_i]; _h *= 16777619u; }
+                  const int _nf = rsx_fp_extract_consts(_up, 4096, &ts[20], (int)(FC_FLT / 4));
+                  int _seen = 0;
+                  const float* _v = &ts[20];
+                  if (_fc_last >= 0 && _fc_addr[_fc_last] == dr->fp_addr && _fc_fh[_fc_last] == _h
+                      && _fc_nf[_fc_last] == _nf
+                      && memcmp(_fc_v[_fc_last], _v, (size_t)_nf * 16u) == 0) _seen = 1;
+                  if (!_seen) for (int _k = 0; _k < _fc_n; _k++)
+                      if (_fc_addr[_k] == dr->fp_addr && _fc_fh[_k] == _h && _fc_nf[_k] == _nf
+                          && memcmp(_fc_v[_k], _v, (size_t)_nf * 16u) == 0) {
+                          _seen = 1; _fc_last = _k; break; }
+                  if (!_seen) {
+                    int _np = 0;
+                    for (int _k = 0; _k < _fc_n; _k++) if (_fc_addr[_k] == dr->fp_addr) _np++;
+                    if (_np >= FC_PER) {
+                      if (_np == FC_PER) {
+                        fprintf(stderr, "[FPC] fp=0x%08X atingiu o limite de %d tuplas"
+                                        " (constantes trocam a cada draw)%c", dr->fp_addr, FC_PER, 10);
+                        fflush(stderr); }
+                    } else {
+                      unsigned long long _nm = GetTickCount64();
+                      if (!_fc_t0) _fc_t0 = _nm;
+                      const int _nfk = dr->blend && st && st->blend_sfactor == 0 && st->blend_dfactor == 0;
+                      const u32 _tu = rsx_fp_texture_units(_up, 4096);
+                      int _q;
+                      _fc_last = _fc_n;
+                      _fc_addr[_fc_n] = dr->fp_addr; _fc_fh[_fc_n] = _h; _fc_nf[_fc_n] = _nf;
+                      _fc_uh[_fc_n] = rsx_fp_code_hash(_up, 4096); _fc_sz[_fc_n] = _sz;
+                      memcpy(_fc_v[_fc_n], _v, (size_t)_nf * 16u);
+                      _fc_n++;
+                      fprintf(stderr, "[FPC] #%d t=%.1fs cena=%u fp=0x%08X uhash=0x%08X sz=%u nf=%d nv=%u"
+                                      " vp=%d vph=%08X bk=0x%X rt=0x%08X%s units=0x%X",
+                              _fc_n, (double)(_nm - _fc_t0) / 1000.0, s_scene.number, dr->fp_addr,
+                              _fc_uh[_fc_n - 1], _sz, _nf, dr->vertex_count, vs_idx,
+                              (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n) ? s_d3d.vp_vs[vs_idx].hash : 0u,
+                              dr->blend_key, dr->rt_off, _nfk ? " NOFATOR" : "", _tu);
+                      for (_q = 0; _q < 16; _q++) if (_tu & (1u << _q))
+                          fprintf(stderr, " t%d=0x%08X/%02X %ux%u%s", _q, dr->tex[_q].raw,
+                                  dr->tex[_q].fmt, dr->tex[_q].w, dr->tex[_q].h,
+                                  dr->tex[_q].cube ? "cub" : "");
+                      for (_q = 0; _q < _nf; _q++)
+                          fprintf(stderr, " k%d=(%g %g %g %g)", _q, _v[_q*4], _v[_q*4+1], _v[_q*4+2], _v[_q*4+3]);
+                      fputc(10, stderr);
+                      fflush(stderr);
+                    }
+                  }
+                }
+              }
+            }
             /* FPK_DBG=1: the fragment constants as the shader will see them.
              * A program whose only output is fp_k[0].xxxx renders black if
              * those constants never arrive, which looks identical from the
@@ -3592,6 +4178,142 @@ static void vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
                 slot, last_nz,
                 c[260*4+0], c[260*4+1], c[260*4+2], c[260*4+3],
                 c[467*4+0], c[467*4+1], c[467*4+2], c[467*4+3]); } }
+    /* [SKINDBG] (pose T): para draws GRANDES (malha skinada), o estado exato
+     * do skinning no momento do draw: formato dos atributos 1 (pesos) e
+     * 7 (indice de osso), os bytes CRUS do array do a7 no vertice 0, o valor
+     * JA' CONVERTIDO de a7/a1 (o que o shader recebe) e as constantes c467
+     * (escala do indice no VP: floor(a7*c467.x)) e c104..106 (osso 0). */
+    { static int sk = -1, _n = 0;
+      if (sk < 0) sk = getenv("SKINDBG") ? 1 : 0;
+      const rsx_vertex_attrib* sk7 = &st->vertex_attribs[7];
+      if (sk && dr && sk7->enabled && sk7->stride && dr->vertex_count >= 32 && _n < 90) {
+          _n++;
+          const float* c = (const float*)dst;
+          const rsx_vertex_attrib* a1 = &st->vertex_attribs[1];
+          const rsx_vertex_attrib* a7 = &st->vertex_attribs[7];
+          const char* sh = (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n) ? "" : "";
+          fprintf(stderr, "[SKIN] nv=%u vs=%d hash=%08X a1[type=%u size=%u stride=%u freq=%u off=0x%08X]"
+                          " a7[type=%u size=%u stride=%u freq=%u off=0x%08X]%c",
+                  dr->vertex_count, vs_idx,
+                  (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n) ? s_d3d.vp_vs[vs_idx].hash : 0u,
+                  a1->type, a1->size, a1->stride, a1->frequency, a1->offset,
+                  a7->type, a7->size, a7->stride, a7->frequency, a7->offset, 10);
+          (void)sh;
+          { extern uint8_t* vm_base;
+            extern u32 cellGcmResolveLocated(int, u32);
+            if (vm_base && a7->enabled && a7->stride) {
+                const u32 eoff = a7->offset & 0x7FFFFFFFu;
+                const u32 ea = (a7->offset & 0x80000000u)
+                    ? cellGcmResolveLocated(0, eoff) : cellGcmResolveLocated(1, eoff);
+                if (ea && ea != 0xFFFFFFFFu)
+                    fprintf(stderr, "[SKIN] a7 bytes v0..7 =%02X %02X %02X %02X %02X %02X %02X %02X (ea=0x%08X)%c",
+                        vm_base[ea], vm_base[ea+1], vm_base[ea+2], vm_base[ea+3],
+                        vm_base[ea+4], vm_base[ea+5], vm_base[ea+6], vm_base[ea+7], ea, 10);
+            } }
+          float f7[4], f1[4];
+          rsx_fetch_attrib(st, 7, 0, f7);
+          rsx_fetch_attrib(st, 1, 0, f1);
+          fprintf(stderr, "[SKIN] v0: a7=(%g %g %g %g) a1=(%g %g %g %g)"
+                          " c467=(%g %g %g %g) c104=(%g %g %g %g) c105=(%g %g %g %g) c106=(%g %g %g %g)%c",
+                  f7[0], f7[1], f7[2], f7[3], f1[0], f1[1], f1[2], f1[3],
+                  c[467*4+0], c[467*4+1], c[467*4+2], c[467*4+3],
+                  c[104*4+0], c[104*4+1], c[104*4+2], c[104*4+3],
+                  c[105*4+0], c[105*4+1], c[105*4+2], c[105*4+3],
+                  c[106*4+0], c[106*4+1], c[106*4+2], c[106*4+3], 10);
+      } }
+    /* [MATDBG] (cores erradas / inimigos mudando de cor): para draws skinados,
+     * o MATERIAL no momento do draw -- fp, textura 0, e os constantes de
+     * luz/material que o VP skinado usa na cor o[1] (c64/c67/c70/c71/c73/c74/
+     * c76 no prog 25) + os possiveis atributos de cor a3/a4 do vertice 0.
+     * Cor mudando sem motivo = esses constantes velhos (stale) ou textura/
+     * paleta trocada entre draws. */
+    { static int mt = -1, _n = 0;
+      if (mt < 0) mt = getenv("MATDBG") ? 1 : 0;
+      const rsx_vertex_attrib* m7 = &st->vertex_attribs[7];
+      if (mt && dr && m7->enabled && m7->stride && dr->vertex_count >= 32 && _n < 4000) {
+          _n++;
+          const float* c = (const float*)dst;
+          float f3[4], f4[4];
+          rsx_fetch_attrib(st, 3, 0, f3);
+          rsx_fetch_attrib(st, 4, 0, f4);
+          fprintf(stderr, "[MAT] nv=%u fp=0x%08X tex0=0x%08X fmt=0x%02X %ux%u blend=%02X"
+                          " c64=(%.3f %.3f %.3f %.3f) c67=(%.3f %.3f %.3f %.3f)"
+                          " c70=(%.3f %.3f %.3f %.3f) c71=(%.3f %.3f %.3f %.3f)"
+                          " c73=(%.3f %.3f %.3f %.3f) c74=(%.3f %.3f %.3f %.3f)"
+                          " c76=(%.3f %.3f %.3f %.3f)%c",
+                  dr->vertex_count, dr->fp_addr, dr->tex[0].raw, dr->tex[0].fmt,
+                  dr->tex[0].w, dr->tex[0].h, dr->blend,
+                  c[64*4+0], c[64*4+1], c[64*4+2], c[64*4+3],
+                  c[67*4+0], c[67*4+1], c[67*4+2], c[67*4+3],
+                  c[70*4+0], c[70*4+1], c[70*4+2], c[70*4+3],
+                  c[71*4+0], c[71*4+1], c[71*4+2], c[71*4+3],
+                  c[73*4+0], c[73*4+1], c[73*4+2], c[73*4+3],
+                  c[74*4+0], c[74*4+1], c[74*4+2], c[74*4+3],
+                  c[76*4+0], c[76*4+1], c[76*4+2], c[76*4+3], 10);
+          fprintf(stderr, "[MAT]   a3=(%.3f %.3f %.3f %.3f) a4=(%.3f %.3f %.3f %.3f)%c",
+                  f3[0], f3[1], f3[2], f3[3], f4[0], f4[1], f4[2], f4[3], 10);
+      } }
+    /* DIA 75p3 [SNAP]: retrato de UM QUADRO em qualquer momento do jogo. O
+     * orcamento do [MAT] acabava na cutscene (316: 4000 linhas ate' t=111 s;
+     * o gameplay comeca em t=182 s) e o quadro do jogo ficava sem sonda.
+     * Os ultimos PS3_SNAP_K draws ficam num anel (fp, tex0, blend, mascara,
+     * nv; constantes de material so' nos skinados) e o anel inteiro vai para
+     * o log a cada PS3_SNAP_MS, a partir de PS3_SNAP_T0 s apos o 1o draw, no
+     * maximo PS3_SNAP_N vezes. SNAP=1 liga. Defaults: K=2400 T0=0 MS=20000
+     * N=12. Custa uma copia de estrutura por draw; so' o despejo formata. */
+    { typedef struct { u32 fp, tex0, fmt, w, h, blend, cmask, nv, sk; float c[28]; } snap_ent_t;
+      static int _sn_on = -1, _sn_k = 2400, _sn_nmax = 12, _sn_n = 0, _sn_i = 0, _sn_fill = 0;
+      static unsigned _sn_ms = 20000u, _sn_t0 = 0u;
+      static unsigned long long _sn_base = 0ull, _sn_next = 0ull;
+      static snap_ent_t* _sn_ring = 0;
+      if (_sn_on < 0) { const char* _e; _sn_on = getenv("SNAP") ? 1 : 0;
+        if (_sn_on) {
+          if ((_e = getenv("PS3_SNAP_K")) && *_e) _sn_k = atoi(_e);
+          if ((_e = getenv("PS3_SNAP_N")) && *_e) _sn_nmax = atoi(_e);
+          if ((_e = getenv("PS3_SNAP_MS")) && *_e) _sn_ms = (unsigned)atoi(_e);
+          if ((_e = getenv("PS3_SNAP_T0")) && *_e) _sn_t0 = (unsigned)atoi(_e);
+          if (_sn_k < 16) _sn_k = 16;
+          if (_sn_ms < 500u) _sn_ms = 500u;
+          _sn_ring = (snap_ent_t*)calloc((size_t)_sn_k, sizeof(snap_ent_t));
+          fprintf(stderr, "[SNAP] ligado: K=%d T0=%us MS=%u N=%d anel=%u B%c",
+                  _sn_k, _sn_t0, _sn_ms, _sn_nmax,
+                  (unsigned)((size_t)_sn_k * sizeof(snap_ent_t)), 10); } }
+      if (_sn_on && _sn_ring && dr) {
+        unsigned long long _nm = GetTickCount64();
+        if (!_sn_base) { _sn_base = _nm; _sn_next = _sn_base + (unsigned long long)_sn_t0 * 1000ull; }
+        { snap_ent_t* _r = &_sn_ring[_sn_i];
+          const rsx_vertex_attrib* _a7 = &st->vertex_attribs[7];
+          static const int _ci[7] = { 64, 67, 70, 71, 73, 74, 76 };
+          const float* _c = (const float*)dst; int _z, _q;
+          _r->fp = dr->fp_addr; _r->tex0 = dr->tex[0].raw; _r->fmt = dr->tex[0].fmt;
+          _r->w = dr->tex[0].w; _r->h = dr->tex[0].h; _r->blend = dr->blend;
+          _r->cmask = dr->cmask; _r->nv = dr->vertex_count;
+          _r->sk = (_a7->enabled && _a7->stride && dr->vertex_count >= 32) ? 1u : 0u;
+          if (_r->sk) for (_z = 0, _q = 0; _z < 7; _z++, _q += 4)
+              memcpy(&_r->c[_q], &_c[_ci[_z] * 4], 16); }
+        _sn_i = (_sn_i + 1) % _sn_k; if (_sn_fill < _sn_k) _sn_fill++;
+        if (_nm >= _sn_next && _sn_n < _sn_nmax) {
+          int _z; _sn_n++; _sn_next += _sn_ms;
+          fprintf(stderr, "[SNAP] ==== retrato %d/%d t=%.1fs (%.1fs apos o 1o draw) draws=%d cena=%u ====%c",
+                  _sn_n, _sn_nmax, (double)(_nm - _sn_base) / 1000.0,
+                  (double)(_nm - _sn_base) / 1000.0, _sn_fill, s_scene.number, 10);
+          for (_z = 0; _z < _sn_fill; _z++) {
+            const snap_ent_t* _r = &_sn_ring[(_sn_i + _sn_k - _sn_fill + _z) % _sn_k];
+            fprintf(stderr, "[SNAP] %5d %s fp=0x%08X tex0=0x%08X fmt=0x%02X %ux%u blend=%08X cmask=%X nv=%u",
+                    _z, _r->sk ? "SK" : "  ", _r->fp, _r->tex0, _r->fmt, _r->w, _r->h,
+                    _r->blend, _r->cmask, _r->nv);
+            if (_r->sk) { const float* _c = _r->c;
+              fprintf(stderr, " c64=(%.3f %.3f %.3f %.3f) c67=(%.3f %.3f %.3f %.3f)"
+                              " c70=(%.3f %.3f %.3f %.3f) c71=(%.3f %.3f %.3f %.3f)"
+                              " c73=(%.3f %.3f %.3f %.3f) c74=(%.3f %.3f %.3f %.3f)"
+                              " c76=(%.3f %.3f %.3f %.3f)",
+                      _c[0], _c[1], _c[2], _c[3], _c[4], _c[5], _c[6], _c[7],
+                      _c[8], _c[9], _c[10], _c[11], _c[12], _c[13], _c[14], _c[15],
+                      _c[16], _c[17], _c[18], _c[19], _c[20], _c[21], _c[22], _c[23],
+                      _c[24], _c[25], _c[26], _c[27]); }
+            fputc(10, stderr); }
+          fflush(stderr); }
+      } }
     /* RSX_DBG_CB=<hex tex0 offset>: the constants as they land in the per-draw
      * constant buffer for that texture's draws -- i.e. exactly what the shader
      * samples, not what the CPU-side rsx_state holds. Those two agreeing is an
@@ -3767,6 +4489,24 @@ static int off_rt_find(u32 off)
     for (int i = 0; i < MAX_OFF_RTS; i++)
         if (s_d3d.off_rt[i].res && s_d3d.off_rt[i].off == off) return i;
     return -1;
+}
+
+/* [FIX72] Desvio SCREEN_AS_TEX (textura do tamanho do display -> copia do
+ * frame): so' para textura que NAO e' uma RT offscreen deste backend. Dia 72,
+ * item 1 do dono (titulo sem fundo). O titulo compoe o fundo (galaxia + brilho)
+ * numa surface 1280x720 (01A20000) e a copia para a RT da interface com o
+ * shader de quad de sempre; como 1280x720 e' o tamanho do display, o casamento
+ * por tamanho trocava a galaxia pela copia do frame ja' apresentado, e a tela
+ * realimentava a propria saida para sempre -- fundo preto (log do boot 228:
+ * "[SCREENTEX] bound frame copy at unit 0 for fp=0xEFFF201 (1280x720)"). Onde
+ * o hardware desenha de verdade num buffer de display e o amostra em seguida
+ * (reflexo da agua), esse buffer nunca vira RT offscreen aqui, entao o desvio
+ * continua valendo para ele. offrt_slot: indice da RT offscreen com o mesmo
+ * offset bruto da textura, -1 se nao ha. */
+static int screentex_may_hijack(int offrt_slot, u32 tw, u32 th, u32 dw, u32 dh)
+{
+    if (offrt_slot >= 0) return 0;   /* e' RT offscreen do backend: amostra ela */
+    return (tw == dw && th == dh) ? 1 : 0;
 }
 
 /* Ensure an RT resource exists for this surface; (re)creates the RTV at
@@ -4323,11 +5063,294 @@ static u32 s_last_drawn_off  = 0;
 
 void rsx_d3d12_composite_from_offscreen(u32 raw_off) { s_composite_src = raw_off; }
 
+/* FIX dia 75b: composite DIFIDO. O jogo apresenta [composto 3D] e [passada
+ * 2D da UI] como flips SEPARADOS e conta com o buffer de display PERSISTIR
+ * entre eles (a UI soma por cima do composto do proprio quadro). O swapchain
+ * FLIP troca de buffer a cada Present, a UI caia num buffer vazio e a tela
+ * piscava entre "3D sem UI" e "UI sem 3D" (relato do dono: opcoes/textos
+ * faltando). O composto vai para uma textura HOLD persistente; o proximo
+ * lote com draws de display copia hold->backbuffer antes dos draws e
+ * apresenta UM quadro completo. PS3_COMP_DEFER=0 volta ao comportamento
+ * antigo. */
+static ID3D12Resource* s_comp_hold = NULL;          /* 1280x720 R8G8B8A8 */
+static int s_comp_hold_st = D3D12_RESOURCE_STATE_RENDER_TARGET;
+static int s_comp_defer_cached = -1;
+static int s_comp_defer_pending = 0;   /* hold tem composto esperando a UI */
+static int s_comp_skip_clear = 0;      /* pula clears de display do lote da UI */
+
+static int s_comp_defer_on(void)
+{
+    if (s_comp_defer_cached < 0) {
+        const char* e = getenv("PS3_COMP_DEFER");
+        s_comp_defer_cached = (e && atoi(e) == 0) ? 0 : 1;
+    }
+    return s_comp_defer_cached;
+}
+
+static D3D12_CPU_DESCRIPTOR_HANDLE comp_hold_rtv(void)
+{
+    D3D12_CPU_DESCRIPTOR_HANDLE rh;
+    s_d3d.rt_rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rt_rtv_heap, &rh);
+    rh.ptr += (u64)MAX_OFF_RTS * s_d3d.device->lpVtbl->GetDescriptorHandleIncrementSize(
+        s_d3d.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    return rh;
+}
+
+static void hold_ensure(D3D12_RESOURCE_STATES st)
+{
+    if (!s_comp_hold || s_comp_hold_st == (int)st) return;
+    { D3D12_RESOURCE_BARRIER b = {0};
+      b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      b.Transition.pResource   = s_comp_hold;
+      b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+      b.Transition.StateBefore = (D3D12_RESOURCE_STATES)s_comp_hold_st;
+      b.Transition.StateAfter  = st;
+      s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b); }
+    s_comp_hold_st = (int)st;
+}
+
+static int comp_hold_init(void)
+{
+    if (s_comp_hold) return 1;
+    if (!s_d3d.device || !s_d3d.rt_rtv_heap) return 0;
+    { D3D12_HEAP_PROPERTIES hp = {0};
+      D3D12_RESOURCE_DESC rd = {0};
+      hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+      rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+      rd.Width = s_d3d.width; rd.Height = s_d3d.height;
+      rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+      rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      rd.SampleDesc.Count = 1;
+      rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+      if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(
+              s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &rd,
+              D3D12_RESOURCE_STATE_RENDER_TARGET, NULL,
+              &IID_ID3D12Resource, (void**)&s_comp_hold)))
+          return 0; }
+    s_comp_hold_st = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    { D3D12_CPU_DESCRIPTOR_HANDLE rh = comp_hold_rtv();
+      s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_comp_hold, NULL, rh); }
+    { static int _n75 = 0;
+      if (PS3_LOG_FIRST(_n75, 2))
+          fprintf(stderr, "[COMPDEF] hold %ux%u criado (composite difido)%c",
+                  s_d3d.width, s_d3d.height, 10); }
+    return 1;
+}
+
+/* Copia um OffRT (R8G8B8A8) para o HOLD; o HOLD volta em RENDER_TARGET. */
+static void comp_hold_copy_from(int slot)
+{
+    OffRT* r;
+    ID3D12GraphicsCommandList* cl;
+    D3D12_RESOURCE_BARRIER b[2] = {{0}};
+    D3D12_TEXTURE_COPY_LOCATION dl = {0}, sl = {0};
+    D3D12_BOX box = {0};
+    u32 cw, ch;
+    if (slot < 0 || !s_comp_hold) return;
+    r = &s_d3d.off_rt[slot];
+    cw = r->w < s_d3d.width  ? r->w : s_d3d.width;
+    ch = r->h < s_d3d.height ? r->h : s_d3d.height;
+    if (!cw || !ch) return;
+    cl = s_d3d.cmd_list;
+    b[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b[0].Transition.pResource   = r->res;
+    b[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b[0].Transition.StateBefore = r->st;
+    b[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[1] = b[0];
+    b[1].Transition.pResource   = s_comp_hold;
+    b[1].Transition.StateBefore = (D3D12_RESOURCE_STATES)s_comp_hold_st;
+    b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
+    cl->lpVtbl->ResourceBarrier(cl, 2, b);
+    dl.pResource = s_comp_hold;
+    dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dl.SubresourceIndex = 0;
+    sl.pResource = r->res;
+    sl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; sl.SubresourceIndex = 0;
+    box.left = 0; box.top = 0; box.front = 0;
+    box.right = cw; box.bottom = ch; box.back = 1;
+    cl->lpVtbl->CopyTextureRegion(cl, &dl, 0, 0, 0, &sl, &box);
+    b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[0].Transition.StateAfter  = r->st;
+    b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    cl->lpVtbl->ResourceBarrier(cl, 2, b);
+    s_comp_hold_st = D3D12_RESOURCE_STATE_RENDER_TARGET;
+}
+
+/* FIX dia 75c: copia o HOLD para o backbuffer do frame fi. Usado (a) antes
+ * dos draws do lote de UI (a UI soma por cima) e (b) no present de seguranca
+ * do menu estavel ([composto][vazio] sem UI: apresenta o quadro anterior). */
+static void comp_hold_blit(u32 fi)
+{
+    D3D12_RESOURCE_BARRIER hb[2] = {{0}};
+    D3D12_TEXTURE_COPY_LOCATION dl75 = {0}, sl75 = {0};
+    if (!s_comp_hold) return;
+    hb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    hb[0].Transition.pResource   = s_comp_hold;
+    hb[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    hb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    hb[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    hb[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    hb[1].Transition.pResource   = s_d3d.render_targets[fi];
+    hb[1].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    hb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    hb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
+    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, hb);
+    dl75.pResource = s_d3d.render_targets[fi];
+    dl75.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dl75.SubresourceIndex = 0;
+    sl75.pResource = s_comp_hold;
+    sl75.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; sl75.SubresourceIndex = 0;
+    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dl75, 0, 0, 0, &sl75, NULL);
+    hb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    hb[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    hb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    hb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, hb);
+    { static unsigned n75 = 0; ++n75;
+      if (n75 <= 8 || (n75 % 256u) == 0)
+          fprintf(stderr, "[COMPDEF] hold->backbuffer (UI por cima ou menu estavel)%c", 10); }
+}
+
+/* ---- FIX dia 75h: persistencia da UI do menu (ui_hold) ------------------
+ * No menu principal a lista de opcoes e' desenhada pela passada 2D direta
+ * (draws no display) e some no flip seguinte: o composto 3D (so' fundo)
+ * toma a tela de novo. O jogo conta com o buffer de display PERSISTIR entre
+ * os flips; o swapchain FLIP nao persiste. Agora: quando um lote de UI
+ * consome o composto pendente por cima do FUNDO DO MENU (camada 01520000
+ * escolhida, com a camada 00B20000 pequena: x40 no menu, x515 no titulo,
+ * x115 em jogo), o quadro completo (fundo + opcoes) e' copiado para o
+ * ui_hold; nos flips so'-composto com pendente nao consumido, o present de
+ * seguranca mostra o ui_hold em vez do HOLD sem UI, enquanto o composto
+ * tiver a mesma assinatura (mesma camada, contagem de draws dentro de 25%).
+ * Custo: o fundo do menu fica congelado entre inputs. PS3_UI_HOLD=0 desliga. */
+static ID3D12Resource* s_ui_hold = NULL;      /* 1280x720 R8G8B8A8, so' copia */
+static int s_ui_hold_st = D3D12_RESOURCE_STATE_COPY_DEST;
+static int s_ui_hold_valid = 0;
+static u32 s_ui_hold_cnt = 0;                 /* draws da camada escolhida na captura */
+static u32 s_hold_pick_off = 0, s_hold_pick_cnt = 0, s_hold_cnt_b = 0;   /* composto que esta no HOLD */
+static int s_comp_consumed_now = 0;           /* este render_frame consumiu o pendente */
+static int s_ui_hold_cached = -1;
+static u32 s_seq_comps = 0;                   /* SONDA: compostos desde o ultimo lote de UI */
+static int s_ui_cap_want = 0;                 /* SONDA: este flip e' UI logo apos composto */
+
+static int ui_hold_on(void)
+{
+    if (s_ui_hold_cached < 0) {
+        const char* e = getenv("PS3_UI_HOLD");
+        s_ui_hold_cached = (e && atoi(e) == 0) ? 0 : 1;
+    }
+    return s_ui_hold_cached;
+}
+
+static int ui_hold_init(void)
+{
+    if (s_ui_hold) return 1;
+    if (!s_d3d.device) return 0;
+    { D3D12_HEAP_PROPERTIES hp = {0};
+      D3D12_RESOURCE_DESC rd = {0};
+      hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+      rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+      rd.Width = s_d3d.width; rd.Height = s_d3d.height;
+      rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+      rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      rd.SampleDesc.Count = 1;
+      if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(
+              s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &rd,
+              D3D12_RESOURCE_STATE_COPY_DEST, NULL,
+              &IID_ID3D12Resource, (void**)&s_ui_hold)))
+          return 0; }
+    s_ui_hold_st = D3D12_RESOURCE_STATE_COPY_DEST;
+    { static int _n75h = 0;
+      if (PS3_LOG_FIRST(_n75h, 2))
+          fprintf(stderr, "[UIHOLD] textura %ux%u criada (persistencia da UI do menu)%c",
+                  s_d3d.width, s_d3d.height, 10); }
+    return 1;
+}
+
+/* O quadro do backbuffer (fundo + UI) vira o ui_hold. Chama-se no fim do
+ * render_frame do lote de UI, com o backbuffer em RENDER_TARGET. */
+static void ui_hold_capture(u32 fi)
+{
+    D3D12_RESOURCE_BARRIER hb[2] = {{0}};
+    D3D12_TEXTURE_COPY_LOCATION dl = {0}, sl = {0};
+    if (!s_ui_hold) return;
+    hb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    hb[0].Transition.pResource   = s_d3d.render_targets[fi];
+    hb[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    hb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    hb[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    hb[1] = hb[0];
+    hb[1].Transition.pResource   = s_ui_hold;
+    hb[1].Transition.StateBefore = (D3D12_RESOURCE_STATES)s_ui_hold_st;
+    hb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
+    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, hb);
+    dl.pResource = s_ui_hold;
+    dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dl.SubresourceIndex = 0;
+    sl.pResource = s_d3d.render_targets[fi];
+    sl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; sl.SubresourceIndex = 0;
+    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dl, 0, 0, 0, &sl, NULL);
+    hb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    hb[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    hb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    hb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, hb);
+    s_ui_hold_st = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    s_ui_hold_valid = 1;
+    s_ui_hold_cnt = s_hold_pick_cnt;
+    { static unsigned n75h = 0; ++n75h;
+      if (n75h <= 8 || (n75h % 256u) == 0)
+          fprintf(stderr, "[UIHOLD] captura #%u (composto 0x%08X x%u, 00B20000 x%u) fc=%llu%c",
+                  n75h, s_hold_pick_off, s_hold_pick_cnt, s_hold_cnt_b,
+                  (unsigned long long)s_d3d.frame_count, 10); }
+}
+
+/* Present de seguranca com o quadro congelado (fundo + opcoes). */
+static void ui_hold_blit(u32 fi)
+{
+    D3D12_RESOURCE_BARRIER hb = {0};
+    D3D12_TEXTURE_COPY_LOCATION dl = {0}, sl = {0};
+    if (!s_ui_hold) return;
+    hb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    hb.Transition.pResource   = s_d3d.render_targets[fi];
+    hb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    hb.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    hb.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
+    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &hb);
+    dl.pResource = s_d3d.render_targets[fi];
+    dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dl.SubresourceIndex = 0;
+    sl.pResource = s_ui_hold;
+    sl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; sl.SubresourceIndex = 0;
+    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dl, 0, 0, 0, &sl, NULL);
+    hb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    hb.Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &hb);
+    { static unsigned n75h = 0; ++n75h;
+      if (n75h <= 8 || (n75h % 256u) == 0)
+          fprintf(stderr, "[UIHOLD] present do quadro congelado #%u%c", n75h, 10); }
+}
+
+/* O ui_hold vale para o composto (camada, contagem) se ele e' o FUNDO DO
+ * MENU e tem a mesma assinatura do que foi capturado. */
+static int ui_hold_usable(u32 pick_off, u32 pick_cnt)
+{
+    u32 diff;
+    if (!s_ui_hold_valid || !s_ui_hold || !ui_hold_on()) return 0;
+    if (pick_off != 0x01520000u || s_hold_pick_off != 0x01520000u) return 0;
+    if (s_hold_cnt_b < 1u || s_hold_cnt_b > 64u) return 0;
+    diff = pick_cnt > s_ui_hold_cnt ? pick_cnt - s_ui_hold_cnt : s_ui_hold_cnt - pick_cnt;
+    return diff * 4u <= s_ui_hold_cnt;
+}
+
 static void composite_present(u32 fi)
 {
     u32 want = s_composite_src;
     s_composite_src = 0;
     if (!want) return;
+    /* FIX dia 75b+c: composite difido -- o fallback 1:1 fica DESLIGADO no
+     * modo difido: o cascade (composite_layers_present) e' quem alimenta o
+     * HOLD; deixar os dois escreverem/presentarem no mesmo flip dava present
+     * duplo e piscada nas telas [composto][UI]. */
+    if (s_comp_defer_on()) return;
     /* want == 2 means "whatever this frame's draws targeted" -- the one thing
      * guaranteed to hold geometry, and immune to the offset collision above. */
     int i;
@@ -4397,11 +5420,15 @@ static int  s_comp38_n = 0;
 static u32 s_comp38_cnt[8];   /* FIX dia 40: draws por camada no lote */
 
 static ID3D12RootSignature* s_comp38_rs = NULL;
-static ID3D12PipelineState* s_comp38_pso[2];   /* 0 = opaque, 1 = alpha blend */
+/* FIX dia 75: PSO 2 = blend com CHAVE de UI (alpha = max(A, max(r,g,b))).
+ * Os draws 2D do jogo nao escrevem canal A (cmask=7; dumps do boot 195), entao
+ * a RT de UI tem A=0 ate' onde tem arte e um blend SrcAlpha puro ficaria
+ * invisivel; o brilho (max(r,g,b)) e' 0 no fundo limpo (preto) e alto na arte. */
+static ID3D12PipelineState* s_comp38_pso[3];   /* 0 = opaque, 1 = blend, 2 = blend + chave UI */
 
 static int comp38_init(void)
 {
-    if (s_comp38_pso[0] && s_comp38_pso[1]) return 1;
+    if (s_comp38_pso[0] && s_comp38_pso[2]) return 1;
     static int failed = 0;
     if (failed) return 0;
     /* Fullscreen triangle: id 0,1,2 -> p em (0,0),(2,0),(0,2); uv = p com
@@ -4421,11 +5448,21 @@ static int comp38_init(void)
         "float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {\n"
         "    return tex.Sample(smp, uv);\n"
         "}\n";
-    ID3DBlob *vb = NULL, *pb = NULL, *err = NULL;
+    /* FIX dia 75: chave de UI para o overlay das opcoes (ver s_comp38_pso). */
+    static const char ps_ui[] =
+        "Texture2D tex : register(t0);\n"
+        "SamplerState smp : register(s0);\n"
+        "float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {\n"
+        "    float4 c = tex.Sample(smp, uv);\n"
+        "    c.a = max(c.a, max(max(c.r, c.g), c.b));\n"
+        "    return c;\n"
+        "}\n";
+    ID3DBlob *vb = NULL, *pb = NULL, *pb2 = NULL, *err = NULL;
     int ok = 0;
     do {
         if (FAILED(D3DCompile(vs, sizeof vs - 1, "comp38_vs", NULL, NULL, "main", "vs_5_0", 0, 0, &vb, &err)) ||
-            FAILED(D3DCompile(ps, sizeof ps - 1, "comp38_ps", NULL, NULL, "main", "ps_5_0", 0, 0, &pb, &err))) {
+            FAILED(D3DCompile(ps, sizeof ps - 1, "comp38_ps", NULL, NULL, "main", "ps_5_0", 0, 0, &pb, &err)) ||
+            FAILED(D3DCompile(ps_ui, sizeof ps_ui - 1, "comp38_ps_ui", NULL, NULL, "main", "ps_5_0", 0, 0, &pb2, &err))) {
             printf("[D3D12] comp38 shader: %s%c", err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "?", 10);
             break;
         }
@@ -4458,13 +5495,16 @@ static int comp38_init(void)
             break;
         sig->lpVtbl->Release(sig);
         ok = 1;
-        for (int k38 = 0; k38 < 2; ++k38) {
+        for (int k38 = 0; k38 < 3; ++k38) {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
             pd.pRootSignature = s_comp38_rs;
             pd.VS.pShaderBytecode = vb->lpVtbl->GetBufferPointer(vb);
             pd.VS.BytecodeLength  = vb->lpVtbl->GetBufferSize(vb);
-            pd.PS.pShaderBytecode = pb->lpVtbl->GetBufferPointer(pb);
-            pd.PS.BytecodeLength  = pb->lpVtbl->GetBufferSize(pb);
+            {   /* FIX dia 75: PSO 2 usa o PS com chave de UI */
+                ID3DBlob* pbs38 = (k38 == 2) ? pb2 : pb;
+                pd.PS.pShaderBytecode = pbs38->lpVtbl->GetBufferPointer(pbs38);
+                pd.PS.BytecodeLength  = pbs38->lpVtbl->GetBufferSize(pbs38);
+            }
             pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
             pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
             pd.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
@@ -4491,28 +5531,38 @@ static int comp38_init(void)
     } while (0);
     if (vb) vb->lpVtbl->Release(vb);
     if (pb) pb->lpVtbl->Release(pb);
+    if (pb2) pb2->lpVtbl->Release(pb2);
     if (err) err->lpVtbl->Release(err);
     return ok;
 }
 
 /* Desenha o OffRT `slot` como quad fullscreen no backbuffer do frame `fi`.
- * blend=0 sobrescreve (primeira camada), blend=1 faz alpha blend. Segue o
- * padrao do ds_convert: heaps/RS do caminho guest ficam desbindeados. */
-static void comp38_draw_layer(u32 fi, int slot, int blend)
+ * blend=0 sobrescreve (primeira camada), blend=1 faz alpha blend, blend=2 faz
+ * alpha blend com o PS chaveado de UI (dia 75). Segue o padrao do ds_convert:
+ * heaps/RS do caminho guest ficam desbindeados. */
+static D3D12_CPU_DESCRIPTOR_HANDLE comp38_bb_rtv(u32 fi)
+{
+    D3D12_CPU_DESCRIPTOR_HANDLE rh;
+    s_d3d.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rtv_heap, &rh);
+    rh.ptr += fi * s_d3d.rtv_descriptor_size;
+    return rh;
+}
+
+/* FIX dia 75b: alvo do quad comp38 parametrizavel (backbuffer do frame ou a
+ * textura HOLD do composite difido). */
+static void comp38_draw_layer_rtv(u32 fi, int slot, int blend,
+                                  D3D12_CPU_DESCRIPTOR_HANDLE rh)
 {
     ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
     OffRT* r = &s_d3d.off_rt[slot];
     off_rt_transition(slot, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    D3D12_CPU_DESCRIPTOR_HANDLE rh;
-    s_d3d.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rtv_heap, &rh);
-    rh.ptr += fi * s_d3d.rtv_descriptor_size;
     cl->lpVtbl->OMSetRenderTargets(cl, 1, &rh, FALSE, NULL);
     D3D12_VIEWPORT vp = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
     D3D12_RECT sc = {0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height};
     cl->lpVtbl->RSSetViewports(cl, 1, &vp);
     cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
     cl->lpVtbl->SetGraphicsRootSignature(cl, s_comp38_rs);
-    cl->lpVtbl->SetPipelineState(cl, s_comp38_pso[blend ? 1 : 0]);
+    cl->lpVtbl->SetPipelineState(cl, s_comp38_pso[blend ? blend : 0]);
     ID3D12DescriptorHeap* hp38[] = { s_d3d.srv_heap };
     cl->lpVtbl->SetDescriptorHeaps(cl, 1, hp38);
     D3D12_GPU_DESCRIPTOR_HANDLE gh;
@@ -4521,6 +5571,35 @@ static void comp38_draw_layer(u32 fi, int slot, int blend)
     cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 0, gh);
     cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
+}
+
+/* FIX dia 75i: camada de display escolhida no PROPRIO lote (mesma regra da
+ * cascata do composite_layers_present), para o lote que traz o fundo 3D e a
+ * UI JUNTOS -- com draws de display o gate nao e' mais "so'-offscreen" e a
+ * cascata do fim do frame nao roda. Retorna o slot do OffRT ou -1. */
+static int comp_pick_in_batch(u32* cnt_out)
+{
+    static const u32 CAND_I[3]     = { 0x01520000u, 0x00B20000u, 0x02F90000u };
+    static const u32 CAND_MIN_I[3] = { 1u, 300u, 1u };
+    u32 offs[8]; u32 cnts[8]; int nd = 0;
+    for (u32 _i = 0; _i < s_d3d.draw_count && _i < MAX_DRAWS; ++_i) {
+        const D3D12DrawRecord* d = &s_d3d.draws[_i];
+        if (d->is_clear || d->is_blit || d->rt_off == 0) continue;
+        int f = -1;
+        for (int _j = 0; _j < nd; ++_j) if (offs[_j] == d->rt_off) { f = _j; break; }
+        if (f < 0) { if (nd < 8) { offs[nd] = d->rt_off; cnts[nd] = 1; ++nd; } }
+        else ++cnts[f];
+    }
+    for (int c = 0; c < 3; ++c)
+        for (int j = 0; j < nd; ++j)
+            if (offs[j] == CAND_I[c] && cnts[j] >= CAND_MIN_I[c]) {
+                int slot = off_rt_find(CAND_I[c]);
+                if (slot >= 0 && s_d3d.off_rt[slot].res) {
+                    if (cnt_out) *cnt_out = cnts[j];
+                    return slot;
+                }
+            }
+    return -1;
 }
 
 /* FIX dia 40 (doc: ferramentas/patch_dia39.md): consumido no render_frame
@@ -4570,7 +5649,59 @@ static void composite_layers_present(u32 fi)
         fprintf(stderr, "[PRES40] display=0x%08X %ux%u draws=%u (de %d camadas)%c",
                 pick_off40, s_d3d.off_rt[pick40].w, s_d3d.off_rt[pick40].h,
                 pick_draws40, n, 10);
-    comp38_draw_layer(fi, pick40, 0);
+    /* FIX dia 75b: composite DIFIDO (default; PS3_COMP_DEFER=0 volta atras).
+     * O overlay chaveado do dia 75a saiu: no rsxcap251 a camada pequena do
+     * menu (00B20000 x40) e' a CENA 3D em resolucao plena -- nao UI -- e o
+     * overlay apagava as ruinas do composto. A UI real (opcoes/textos) vem
+     * da passada direta de display (provado: "Carregando..." e a tela
+     * ESCOLHER PERCURSO SOLO renderizaram no boot 248). O composto agora vai
+     * para o HOLD e o proximo lote de display apresenta hold + UI (bloco
+     * s_comp_* no topo do arquivo; copia em render_frame; clear-skip na
+     * passada VP). */
+    if (s_comp_defer_on()) {
+        if (comp_hold_init()) {
+            if (s_comp_defer_pending) {
+                /* FIX dia 75c (travamento na tela de load): o menu estavel
+                 * alterna [composto][vazio] e NUNCA traz lote de UI -- com o
+                 * pendente eterno nada apresentava (tela presa no ultimo
+                 * quadro, musica e SFX continuando). Quando um novo composto
+                 * chega e o anterior nao foi consumido por UI, APRESENTA o
+                 * HOLD (uma frame de atraso; 30 fps mantidos). */
+                if (ui_hold_usable(pick_off40, pick_draws40)) {
+                    ui_hold_blit(fi);      /* FIX dia 75h: quadro congelado fundo + opcoes */
+                } else {
+                    comp_hold_blit(fi);
+                }
+                s_present_this_frame = 1;   /* presenta o quadro anterior (ou congelado) */
+            } else {
+                s_present_this_frame = 0;   /* o composto nao apresenta sozinho */
+            }
+            hold_ensure(D3D12_RESOURCE_STATE_RENDER_TARGET);
+            comp38_draw_layer_rtv(fi, pick40, 0, comp_hold_rtv());
+            s_comp_defer_pending = 1;
+            s_hold_pick_off = pick_off40; s_hold_pick_cnt = pick_draws40;   /* assinatura do composto no HOLD */
+            s_hold_cnt_b = 0;
+            for (int _jb = 0; _jb < n; ++_jb)
+                if (s_comp38_off[_jb] == 0x00B20000u) s_hold_cnt_b = s_comp38_cnt[_jb];
+        }
+    } else {
+        comp38_draw_layer_rtv(fi, pick40, 0, comp38_bb_rtv(fi));
+    }
+    {   /* [PRES41]: o lote inteiro (8 primeiros, 1/256 e quando muda). */
+        static unsigned ln41 = 0; ++ln41;
+        static u32 ult_set41 = 0;
+        u32 set41 = 0;
+        int j41;
+        for (j41 = 0; j41 < n; ++j41) set41 ^= s_comp38_off[j41];
+        if (ln41 <= 8 || (ln41 % 256u) == 1u || set41 != ult_set41) {
+            fprintf(stderr, "[PRES41] base=0x%08X n=%d camadas:", pick_off40, n);
+            for (j41 = 0; j41 < n; ++j41)
+                fprintf(stderr, " %08X x%u", s_comp38_off[j41], s_comp38_cnt[j41]);
+            fprintf(stderr, " | defer=%d%c", s_comp_defer_pending, 10);
+            fflush(stderr);
+        }
+        ult_set41 = set41;
+    }
 }
 
 
@@ -5202,8 +6333,10 @@ static void render_frame(void)
              * has bytes in the mirror and must be uploaded for real, not
              * replaced by the screen copy (that turned every movie quad into
              * a white self-feeding passthrough). */
-            if (dr->tex[_u].set && s_screen_copy &&
-                dr->tex[_u].w == s_d3d.width && dr->tex[_u].h == s_d3d.height) {
+            /* [FIX72] ver screentex_may_hijack(): RT offscreen nunca e' desviada */
+            if (dr->tex[_u].set && s_screen_copy && screentex_may_hijack(
+                    off_rt_find(dr->tex[_u].raw), dr->tex[_u].w, dr->tex[_u].h,
+                    s_d3d.width, s_d3d.height)) {
                 static int en = -1;
                 if (en < 0) { const char* e = getenv("SCREEN_AS_TEX"); en = e ? atoi(e) : 1; }
                 int hijack = en;
@@ -5350,6 +6483,26 @@ static void render_frame(void)
         s_d3d.cmd_list, dsv_handle,
         D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
         1.0f, 0, 0, NULL);
+    /* FIX dia 75b: lote com draws de display e composto pendente (HOLD) --
+     * copia hold->backbuffer ANTES dos draws do lote: a passada 2D da UI soma
+     * por cima do composto e UM quadro completo apresenta. O flag tambem pula
+     * os clears de cor do proprio lote que miram o display (o jogo conta com
+     * o buffer persistir). */
+    s_comp_skip_clear = 0;
+    s_comp_consumed_now = 0;
+    {   /* FIX dia 75c: consome o pendente SOMENTE quando o lote tem draws
+         * mirando o display; em flips so'-composto o pendente segue para o
+         * composite_layers_present (present de seguranca do menu estavel). */
+        int has_disp75 = 0;
+        for (u32 _i75 = 0; _i75 < s_d3d.draw_count && _i75 < MAX_DRAWS; ++_i75)
+            if (!s_d3d.draws[_i75].is_clear && s_d3d.draws[_i75].rt_off == 0) { has_disp75 = 1; break; }
+        if (s_comp_defer_pending && s_comp_hold && has_disp75) {
+            comp_hold_blit(fi);
+            s_comp_defer_pending = 0;
+            s_comp_skip_clear = 1;
+            s_comp_consumed_now = 1;   /* FIX dia 75h: a UI somou por cima do composto */
+        }
+    }
 
     /* Set viewport and scissor */
     D3D12_VIEWPORT viewport = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
@@ -5488,6 +6641,25 @@ static void render_frame(void)
             fprintf(stderr, "[VPPASS] records=%u is_vp=%u clears=%u any=%d vpso=%p rootsig=%p\n",
                     s_d3d.draw_count, nvp, nclr, any,
                     (void*)vpso, (void*)s_d3d.vp_root_sig); } }
+        /* FIX dia 75i: lote que traz o FUNDO 3D e a UI JUNTOS (menu principal:
+         * 577 draws 3D + ~140 de UI). Escolhe aqui a camada de display; o
+         * laco abaixo a desenha no backbuffer logo antes do 1o draw de
+         * display, com a UI por cima. Lotes so'-UI (Carregando, sub-telas)
+         * nao tem camada e seguem pelo HOLD do composite difido. */
+        int ui_under_pick = -1;
+        { u32 ndisp_i = 0;
+          for (u32 _i = 0; _i < s_d3d.draw_count && _i < MAX_DRAWS; ++_i)
+              if (!s_d3d.draws[_i].is_clear && !s_d3d.draws[_i].is_blit && s_d3d.draws[_i].rt_off == 0) ndisp_i++;
+          if (ndisp_i > 0 && comp38_init()) {
+              u32 cnt_i = 0;
+              ui_under_pick = comp_pick_in_batch(&cnt_i);
+              if (ui_under_pick >= 0) {
+                  static unsigned n_i = 0; ++n_i;
+                  if (n_i <= 8 || (n_i % 256u) == 0)
+                      fprintf(stderr, "[UIUNDER] fundo sob a UI: 0x%08X x%u + UI %u draws (lote %u)%c",
+                              s_d3d.off_rt[ui_under_pick].off, cnt_i, ndisp_i, s_d3d.draw_count, 10);
+              }
+          } }
         if (any && vpso) {
             s_d3d.cmd_list->lpVtbl->SetGraphicsRootSignature(s_d3d.cmd_list, s_d3d.vp_root_sig);
             s_d3d.cmd_list->lpVtbl->SetPipelineState(s_d3d.cmd_list, vpso);
@@ -5517,7 +6689,7 @@ static void render_frame(void)
             int cur_z = -1, cur_nc = 0, force_rebind = 0;   /* OffDS bound (-1 = shared buffer) */
             D3D12_CPU_DESCRIPTOR_HANDLE cur_dsv = dsv_handle;
             double _rec0 = perf_on() ? perf_now() : 0.0;
-            int seen_small_vp = 0, captured = 0;
+            int seen_small_vp = 0, captured = 0, ui_under_done = 0;
             for (u32 d = 0; d < s_d3d.draw_count && d < MAX_DRAWS; d++) {
                 const D3D12DrawRecord* dr = &s_d3d.draws[d];
                 if (!dr->is_vp) continue;
@@ -5592,6 +6764,21 @@ static void render_frame(void)
                       s_d3d.cmd_list->lpVtbl->SetDescriptorHeaps(s_d3d.cmd_list, s_d3d.samp_heap ? 2 : 1, hp2); }
                     for (int _s = 0; _s < 16; _s++) samp_bound[_s] = -1;
                     force_rebind = 1;
+                }
+                /* FIX dia 75i: 1o draw de display de um lote com fundo + UI:
+                 * o fundo vai para o backbuffer AQUI (antes da copia de tela
+                 * do SCREEN_AS_TEX, que assim ja' contem o fundo), a UI por
+                 * cima. O depth compartilhado guardou a cena 3D: a UI e' 2D. */
+                if (ui_under_pick >= 0 && ui_under_done == 0 && !dr->is_clear && dr->rt_off == 0) {
+                    ui_under_done = 1;
+                    comp38_draw_layer_rtv(fi, ui_under_pick, 0, comp38_bb_rtv(fi));
+                    s_d3d.cmd_list->lpVtbl->SetGraphicsRootSignature(s_d3d.cmd_list, s_d3d.vp_root_sig);
+                    { ID3D12DescriptorHeap* hp3[] = { s_d3d.srv_heap, s_d3d.samp_heap };
+                      s_d3d.cmd_list->lpVtbl->SetDescriptorHeaps(s_d3d.cmd_list, s_d3d.samp_heap ? 2 : 1, hp3); }
+                    for (int _s = 0; _s < 16; _s++) samp_bound[_s] = -1;
+                    force_rebind = 1;
+                    s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(s_d3d.cmd_list, dsv_handle,
+                        D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, NULL);
                 }
                 /* The reduced-viewport passes (this title's reflection, drawn
                  * into a region of the same target) finish here -- snapshot
@@ -5717,6 +6904,10 @@ static void render_frame(void)
                     for (int _m = 0; _m < 3; _m++) cur_m[_m] = wantm[_m];
                 }
                 if (dr->is_clear) {
+                    /* FIX dia 75b: no lote da UI (hold->backbuffer ja' feito),
+                     * clear de display apagaria o composto que o jogo espera
+                     * persistir. O depth ja' foi limpo no inicio do frame. */
+                    if (s_comp_skip_clear && cur_rt < 0) continue;
                     D3D12_CPU_DESCRIPTOR_HANDLE rh =
                         (cur_rt >= 0) ? off_rt_rtv(cur_rt) : rtv_handle;
                     /* RT_CLEARDBG=1: clear offscreen targets to magenta rather
@@ -6153,6 +7344,12 @@ skip_dump_consider: ;
         /* End-of-frame fallback snapshot: used when the frame never contained a
          * reduced-viewport pass to capture mid-frame. */
         screen_copy_capture(fi);
+        /* FIX dia 75h: o lote de UI consumiu o composto do FUNDO DO MENU por
+         * cima -> guarda o quadro completo (fundo + opcoes) no ui_hold. */
+        if (s_comp_consumed_now && s_comp_defer_on() && ui_hold_on() &&
+            s_hold_pick_off == 0x01520000u && s_hold_cnt_b >= 1u && s_hold_cnt_b <= 64u &&
+            ui_hold_init())
+            ui_hold_capture(fi);
         /* Transition render target to PRESENT state */
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
@@ -6308,10 +7505,28 @@ skip_dump_consider: ;
         if (s_cap_done < s_cap_count) {
             u32 target = s_cap_start + s_cap_done * s_cap_stride;
             if (s_d3d.frame_count >= target && s_dbg_last_draws > 0) {
-                rsx_capture_frame(fi, s_dbg_last_draws, s_cap_done);
+                rsx_capture_frame(fi, s_dbg_last_draws, s_cap_done, 1);
                 s_cap_done++;
             }
         }
+      } }
+    /* SONDA dia 75h: RSX_CAP_UI=<max> -- fotografa (backbuffer + manifesto)
+     * os flips com draws de display que vem logo depois de um composto: sao
+     * os lotes de UI do menu, raros e invisiveis ao [PRES]. No maximo 1
+     * captura por 1,5 s. Diretorio: RSX_CAP_DIR/ui_NNN. */
+    { static int uic_on = -1; static u32 uic_max = 0, uic_n = 0; static ULONGLONG uic_ms = 0;
+      if (uic_on < 0) { const char* e = getenv("RSX_CAP_UI");
+                        uic_on = e ? 1 : 0; uic_max = e ? (u32)atoi(e) : 0u; }
+      if (uic_on && s_ui_cap_want) {
+          s_ui_cap_want = 0;
+          if (uic_n < uic_max) {
+              ULONGLONG now = GetTickCount64();
+              if (now - uic_ms >= 1500u) {
+                  uic_ms = now;
+                  rsx_capture_frame(fi, s_dbg_last_draws, uic_n, 0);
+                  uic_n++;
+              }
+          }
       } }
 
     /* Present, on the vblank unless D3D12_VSYNC=0: that one is for measuring a
@@ -6329,6 +7544,7 @@ skip_dump_consider: ;
 
     s_d3d.frame_count++;
 
+    scene_step();   /* [DIA73] indicador de cena na barra de titulo */
     /* RPCS3-style titlebar stats, refreshed once a second: presented FPS,
      * draw count of the last frame, and the backbuffer size. */
     {
@@ -6340,10 +7556,10 @@ skip_dump_consider: ;
         if (tnow - s_tt0 >= 1000 && s_d3d.hwnd) {
             extern char g_rsx_title_base[128];
             char tb[256];
-            snprintf(tb, sizeof(tb), "%s | FPS: %.2f | draws: %u | %ux%u",
-                     g_rsx_title_base,
-                     s_tframes * 1000.0 / (double)(tnow - s_tt0),
-                     s_dbg_last_draws, s_d3d.width, s_d3d.height);
+            scene_title(tb, sizeof(tb), g_rsx_title_base, s_scene.number,
+                        s_scene.usm_opens, s_scene.usm_closes, g_fs_usm_name,
+                        s_tframes * 1000.0 / (double)(tnow - s_tt0),
+                        scene_draws(&s_scene), s_d3d.width, s_d3d.height);
             SetWindowTextA(s_d3d.hwnd, tb);
             s_tframes = 0;
             s_tt0 = tnow;
@@ -7066,6 +8282,66 @@ static void vp_attrs_dbg(const rsx_state* state)
           fprintf(stderr, "[VPDUMP] a%d extent x[%g..%g] y[%g..%g] z[%g..%g]"
                           "  finite=%u nan/inf=%u%c",
                   ai, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], nfin, nnan, 10); } } }
+}
+
+/* SPRITE_DBG=<N>: os primeiros N sprites do display (fan de 4 vertices =
+ * 6 vertices emitidos) com tudo o que os shaders recebem: os vertices ja'
+ * buscados (atributos como entram no vp_vb), as constantes de vertice nao
+ * nulas e as do fragment program (fp_k, como vp_record_cb as gravou). Dia 72:
+ * o dono ve "sprites 2D esticados" no titulo; os 4 sprites principais saem
+ * certos e os dois ultimos draws (textura 0x0E7F6680, 1024x128) desenham uma
+ * linha de largura total e uma forma borrada atras do logo -- sem os vertices
+ * nao da' para dizer se sao defeito ou desenho. Sem a env, custo zero. */
+static void sprite_dbg(const D3D12DrawRecord* dr, u32 rec, u32 emitted)
+{
+    static int cap = -2, n = 0;
+    if (cap == -2) { const char* e = getenv("SPRITE_DBG"); cap = e ? atoi(e) : 0; }
+    if (!cap || n >= cap) return;
+    if (dr->rt_off != 0 || emitted != 6 || !s_d3d.vp_vb_mapped) return;
+    n++;
+    const VPSlot* v = (const VPSlot*)((const char*)s_d3d.vp_vb_mapped
+        + (u64)s_d3d.vp_parity * MAX_VERTICES * VP_VERT_STRIDE + rec);
+    fprintf(stderr, "[SPRDBG] #%d slot=%u fp=0x%08X vs=%d tex0=0x%08X %ux%u fmt=0x%02X"
+                    " blend=%d key=0x%X vp=%u,%u %ux%u\n",
+            n, dr->cb_slot, dr->fp_addr, dr->vs_idx, dr->tex[0].raw, dr->tex[0].w,
+            dr->tex[0].h, dr->tex[0].fmt, dr->blend, dr->blend_key,
+            dr->vp_x, dr->vp_y, dr->vp_w, dr->vp_h);
+    /* fan: triangulos (v0,v1,v2) e (v0,v2,v3) -> os 4 vertices distintos */
+    static const int idx[4] = {0, 1, 2, 5};
+    for (int k = 0; k < 4; k++) {
+        const VPSlot* s = &v[idx[k]];
+        fprintf(stderr, "[SPRDBG]   v%d a0=(%g %g %g %g) a1=(%g %g %g %g)"
+                        " a2=(%g %g %g %g) a3=(%g %g %g %g)\n", k,
+                s[0].v[0], s[0].v[1], s[0].v[2], s[0].v[3],
+                s[1].v[0], s[1].v[1], s[1].v[2], s[1].v[3],
+                s[2].v[0], s[2].v[1], s[2].v[2], s[2].v[3],
+                s[3].v[0], s[3].v[1], s[3].v[2], s[3].v[3]);
+    }
+    const rsx_state* st = s_d3d.current_rsx_state;
+    if (st) {
+        int last = -1;
+        for (int i = 0; i < RSX_MAX_VERTEX_CONSTANTS * 4; i++)
+            if (st->vertex_constants[i / 4][i % 4] != 0.0f) last = i / 4;
+        int shown = 0;
+        for (int sl = 0; sl <= last && shown < 96; sl++) {
+            const float* c = st->vertex_constants[sl];
+            if (!(c[0] || c[1] || c[2] || c[3])) continue;
+            shown++;
+            fprintf(stderr, "[SPRDBG]   c[%d]=(%g %g %g %g)\n", sl, c[0], c[1], c[2], c[3]);
+        }
+    }
+    if (s_d3d.vp_fpcb_mapped) {
+        const float* ts = (const float*)((const char*)s_d3d.vp_fpcb_mapped
+            + ((u64)s_d3d.vp_parity * MAX_DRAWS + dr->cb_slot) * VP_FPCB_STRIDE);
+        int shown = 0;
+        for (int k = 0; k < 64 && shown < 32; k++) {
+            const float* f = &ts[20 + k * 4];   /* fp_k[64] comeca em ts[20] */
+            if (!(f[0] || f[1] || f[2] || f[3])) continue;
+            shown++;
+            fprintf(stderr, "[SPRDBG]   fp_k[%d]=(%g %g %g %g)\n", k, f[0], f[1], f[2], f[3]);
+        }
+    }
+    fflush(stderr);
 }
 
 static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
@@ -7875,6 +9151,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
             } else { dr->vp_x = dr->vp_y = dr->vp_w = dr->vp_h = 0; }
             dr->cb_slot = s_d3d.draw_count;
                 vp_record_cb(s_d3d.draw_count, dr->vs_idx, dr);
+            sprite_dbg(dr, rec, emitted);   /* SPRITE_DBG=<N>: entrada dos sprites */
             s_d3d.draw_count++;
             /* Anchor for merging the next DRAW_ARRAYS batch of this stream. */
             s_d3d.merge_prev_draw  = (primitive == RSX_PRIMITIVE_TRIANGLES);
@@ -8508,6 +9785,20 @@ void rsx_d3d12_backend_present(void)
                s_d3d.draw_count, s_dbg_clears_since_present, s_clear_presents);
     s_dbg_clears_since_present = 0;
 
+    /* HITCH=1 (dia 75x): o menu tem vales de fps isolados (lotes [PERF] a 4.18
+     * e 2.26 fps nos boots 269/270) sem PSO miss e com o sampler mostrando as
+     * threads estacionadas em ntdll. Mede o intervalo entre dois presents: um
+     * GAP de centenas de ms com trabalho de present PEQUENO = a espera foi do
+     * lado do convidado/pacing (fora daqui); trabalho GRANDE = foi dentro do
+     * render_frame (submissao/GPU). Imprime gaps > 100 ms e presents que por
+     * si so' custaram > 100 ms, com cap de 80 linhas. */
+    static double hitch_prev = 0.0;
+    static int hitch_on = -1, hitch_lines = 0;
+    static unsigned hitch_nf = 0;
+    double hitch_t0 = 0.0;
+    if (hitch_on < 0) hitch_on = getenv("HITCH") ? 1 : 0;
+    if (hitch_on) { hitch_t0 = perf_now(); hitch_nf++; }
+
     /* FRAME_HIST=1 (dia 27): histograma do lote por present (ver comentário no
      * d3d12_clear). Detalha os draws que miram display (rt_off==0, nao-clear):
      * vertex_count/index_count 0, viewport degenerado, alpha-test/blend
@@ -8723,6 +10014,52 @@ void rsx_d3d12_backend_present(void)
             has_display = 1;
         }
     }
+    /* SONDA dia 75h: sequencia REAL de flips. O [PRES] so' loga quando o
+     * GATE muda: um lote de UI logo depois de um composto tem gate igual
+     * (1->1) e ficava invisivel. FLIPSEQ=<N>: uma linha por flip a partir do
+     * primeiro lote com >= N draws de display (ate' 12000 linhas), com os
+     * draws de display do lote (n, viewport, textura). cb/drp = chamadas de
+     * draw do convidado e descartes neste flip. Sem FLIPSEQ so' mantem os
+     * contadores da sonda RSX_CAP_UI (compostos desde o ultimo lote de UI). */
+    { static int fs_on = -1; static u32 fs_min = 0, fs_left = 0, fs_nf = 0, fs_armed = 0;
+      static u64 fs_calls = 0, fs_drops = 0;
+      u32 nd = 0, noff = 0, nclr = 0, k = 0;
+      u64 drp = 0, calls;
+      for (u32 _i = 0; _i < s_d3d.draw_count && _i < MAX_DRAWS; ++_i) {
+          const D3D12DrawRecord* d = &s_d3d.draws[_i];
+          if (d->is_clear) { nclr++; continue; }
+          if (d->rt_off == 0) nd++; else noff++;
+      }
+      for (int _r = 0; _r < D3D12_DROP_REASONS; _r++) drp += s_d3d12_stats.drop[_r];
+      calls = s_d3d12_stats.calls;
+      if (s_composite_src) s_seq_comps++;
+      if (nd > 0) { s_ui_cap_want = (s_seq_comps >= 1u); s_seq_comps = 0; }
+      else s_ui_cap_want = 0;
+      if (fs_on < 0) { const char* e = getenv("FLIPSEQ");
+                       fs_on = e ? 1 : 0; fs_min = e ? (u32)atoi(e) : 0u; fs_left = 12000u; }
+      if (fs_on) {
+          ++fs_nf;
+          if (!fs_armed && fs_min > 0u && nd >= fs_min) fs_armed = 1;
+          if (fs_armed && fs_left > 0) {
+              --fs_left;
+              fprintf(stderr, "[FLIPSEQ] nf=%u fc=%llu disp=%u off=%u clr=%u comp=%u pend=%d cb=%llu drp=%llu",
+                      fs_nf, (unsigned long long)s_d3d.frame_count, nd, noff, nclr,
+                      s_composite_src ? 1u : 0u, s_comp_defer_pending,
+                      (unsigned long long)(calls - fs_calls), (unsigned long long)(drp - fs_drops));
+              for (u32 _i = 0; _i < s_d3d.draw_count && _i < MAX_DRAWS && k < 12u; ++_i) {
+                  const D3D12DrawRecord* d = &s_d3d.draws[_i];
+                  if (d->is_clear || d->rt_off != 0) continue;
+                  ++k;
+                  fprintf(stderr, " |%s n=%u vp=%u,%u,%ux%u t0=%X:%ux%u b=%d",
+                          d->is_vp ? "vp" : "lx", d->vertex_count,
+                          d->vp_x, d->vp_y, d->vp_w, d->vp_h,
+                          d->tex[0].raw, d->tex[0].w, d->tex[0].h, d->blend);
+              }
+              fprintf(stderr, "%c", 10);
+          }
+      }
+      fs_calls = calls; fs_drops = drp;
+    }
     /* The same accounting as d3d12_present: this ticker is the present many
      * titles reach. A title that renders only to offscreen surfaces had
      * every flip skipped here with nothing logged. */
@@ -8832,6 +10169,31 @@ void rsx_d3d12_backend_present(void)
                 fprintf(stderr, "\n");
                 fflush(stderr);
             }
+            /* PRESDBG=2 (dia 75q2): o [PRES] acima so' sai quando o gate muda
+             * ou 1 em 256 presents -- os frames corrompidos do menu (draws
+             * dobrados ou truncados, alvos diferentes) passavam sem deixar
+             * rastro (videos do dono: 4594 e 732 draws contra ~1809). Imprime
+             * TODA mudanca em relacao ao present anterior: draws que fogem mais
+             * de 40 ou lista de alvos diferente. Cap de 600 linhas. */
+            if (s_presdbg >= 2 && gate && s_d3d.draw_count > 0) {
+                static char sx_last[160]; static u32 sx_draws = 0; static int sx_lines = 0;
+                char sx[160]; int sl = 0;
+                for (int _j = 0; _j < nd && _j < 4; _j++)
+                    sl += snprintf(sx + sl, sizeof(sx) - sl, "%08X x%u ", offs4[_j], cnt4[_j]);
+                const u32 sx_d = s_d3d.draw_count;
+                const u32 sx_diff = sx_d > sx_draws ? sx_d - sx_draws : sx_draws - sx_d;
+                if (sx_lines < 2400 && (sx_draws == 0 || strcmp(sx, sx_last) != 0 || sx_diff > 40u)) {
+                    sx_lines++;
+                    /* Dia 75s2: t= (ms) para ordenar contra [REC>]/[DRAINEND], na
+                     * mesma unidade dos [REC<]. */
+                    extern unsigned long long ps3_ms_now(void);
+                    fprintf(stderr, "[PRESX] nf=%u draws=%u %s t=%llu\n", s_nf, sx_d, sx,
+                            ps3_ms_now());
+                    fflush(stderr);
+                }
+                snprintf(sx_last, sizeof sx_last, "%s", sx);
+                sx_draws = sx_d;
+            }
           }
       } }
     /* Execute the batch whenever it has draws. Gating the whole call on
@@ -8847,6 +10209,22 @@ void rsx_d3d12_backend_present(void)
         s_present_this_frame = has_display;
         render_frame();
         s_present_this_frame = 1;
+    }
+    if (hitch_on && hitch_t0 > 0.0 && hitch_lines < 80) {
+        double agora = perf_now();
+        double gap = agora - hitch_prev;
+        double dur = agora - hitch_t0;
+        hitch_prev = agora;
+        if (gap > 0.100 || dur > 0.100) {
+            hitch_lines++;
+            fprintf(stderr, "[HITCH] nf=%u gap=%.0f ms (desde o present anterior) "
+                            "trabalho=%.0f ms draws=%u draws_present=%u%c",
+                    hitch_nf, gap * 1000.0, dur * 1000.0,
+                    s_d3d.draw_count, s_dbg_last_draws, 10);
+            fflush(stderr);
+        } else if (gap <= 0.100) {
+            hitch_prev = agora;   /* janela continua em passo normal */
+        }
     }
 }
 

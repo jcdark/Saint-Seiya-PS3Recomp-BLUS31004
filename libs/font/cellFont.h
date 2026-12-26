@@ -100,12 +100,13 @@ typedef struct CellFontRenderSurface {
     s32  height;        /* surface height in pixels */
 } CellFontRenderSurface;
 
-/* Image glyph output */
+/* Imagem do glifo, na ordem que o BLUS31004 le (fix dia 75t): o jogo copia
+ * 1 byte por pixel, src[widthByte * linha + coluna], coluna < width e linha <
+ * height. O descritor no convidado segue os offsets IMG_O_* do cellFont.c. */
 typedef struct CellFontGlyphImage {
-    u8*  buffer;
-    s32  widthByte;
-    s32  pixelSizeByte;
-    s32  width;
+    u8*  buffer;      /* endereco do convidado, dentro da superficie */
+    s32  widthByte;   /* bytes por linha da imagem */
+    s32  width;       /* em pixels */
     s32  height;
 } CellFontGlyphImage;
 
@@ -134,9 +135,11 @@ s32 cellFontCloseFont(CellFont* font);
 
 s32 cellFontSetFontOpenMode(u32 openMode);
 
-s32 cellFontCreateRenderer(CellFontLibrary lib, CellFontRenderer* renderer);
-s32 cellFontDestroyRenderer(CellFontRenderer renderer);
-s32 cellFontBindRenderer(CellFont* font, CellFontRenderer renderer);
+/* Tres argumentos: e' o que o BLUS31004 passa (config local + saida do handle). */
+s32 cellFontCreateRenderer(CellFontLibrary lib, const void* config, CellFontRenderer* renderer);
+/* Destroy/Bind recebem o ENDERECO do handle (e' o que o BLUS31004 passa). */
+s32 cellFontDestroyRenderer(CellFontRenderer* renderer);
+s32 cellFontBindRenderer(CellFont* font, CellFontRenderer* renderer);
 s32 cellFontUnbindRenderer(CellFont* font);
 
 s32 cellFontSetScalePixel(CellFont* font, float w, float h);
@@ -164,8 +167,10 @@ s32 cellFontInitLibraryFreeTypeWithRevision(u32 revision, const CellFontConfig* 
                                             CellFontLibrary* library);
 s32 cellFontSetScalePoint(CellFont* font, float w, float h);
 s32 cellFontSetResolutionDpi(CellFont* font, u32 dpi);
-s32 cellFontRenderSurfaceInit(CellFontRenderSurface* surface, u32 widthByte, u32 height,
-                              u32 pixelSize);
+/* Seis argumentos: e' o que o BLUS31004 passa (conferido no codigo dele) --
+ * o buffer entra pela propria Init e nao ha import de SetBuffer. */
+s32 cellFontRenderSurfaceInit(CellFontRenderSurface* surface, void* buffer, u32 widthByte,
+                              u32 pixelSizeByte, u32 width, u32 height);
 
 #ifdef __cplusplus
 }

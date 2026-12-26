@@ -42,11 +42,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>   /* FIX dia 74: [jobstat] (time()) */
 #include "ps3emu/log_first.h"
 #include "ps3emu/ps3_env_once.h"   /* ps3_env_once: each switch looked up once */
 
 extern uint8_t* vm_base;
 extern int spu_run_with_halt(void (*)(spu_context*), spu_context*);
+#include "spu_jobx.h"   /* dia 74l: rastro por execucao do mix final (PS3_JOB_X) */
+#ifdef __cplusplus
+extern "C" {
+#endif
+struct ps3_jobx g_ps3_jobx;   /* dia 74l: armazenamento do rastro */
+#ifdef __cplusplus
+}
+#endif
 
 /* ---- guest reads (big-endian) ------------------------------------------ */
 static uint32_t g32(uint32_t ea)
@@ -74,6 +83,11 @@ static void ls32(uint8_t* ls, uint32_t o, uint32_t v)
 static void ls16(uint8_t* ls, uint32_t o, uint16_t v)
 {
     ls[o] = (uint8_t)(v >> 8); ls[o+1] = (uint8_t)v;
+}
+static uint32_t lsr32(const uint8_t* ls)
+{
+    return ((uint32_t)ls[0] << 24) | ((uint32_t)ls[1] << 16) |
+           ((uint32_t)ls[2] << 8)  | (uint32_t)ls[3];
 }
 
 /* CellSpursJobHeader, 48 B — job_descriptor.h */
@@ -260,7 +274,24 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
      * it is 0 -- so the job never runs and never clears its completion
      * counter. Hand it the free 16 bytes after the context (zeroed); the crt
      * only stashes the pointer and clears the field again. */
-    uint32_t jm_iface = memcmp(ls + 0x30, "JOBCRT Ver13", 12) == 0 ? ctx_ls + 0x30 : 0;
+    /* FIX dia 54: o crt do jm2 existe em varias versoes. Os 4 jobs do CRI Atom
+     * do BLUS31004 (0x0112BB00, 0x0113B700, 0x01150000, 0x01153E80) sao
+     * "JOBCRT Ver14" e reprovavam no memcmp do Ver13: com jm_iface = 0 o crt
+     * devolve 0x80410A11 e faz STOP ANTES do main (boot 208: ~450 mil execucoes
+     * do job da fila sem um unico DMA -- audio mudo). Aceita qualquer
+     * "JOBCRT Ver". Leitura estatica do crt Ver14 (dia 54): ele so le do bloco
+     * do kernel LS 0x170 (flag de trace em +4), 0x1C0 (spuNum em +8) e 0x210
+     * (buffer de trace) -- o mesmo overlay de baixo; o resto do protocolo e
+     * identico (guarda o ponteiro na propria area de dados e zera os 28 bits
+     * baixos de ctx+0x14). */
+    uint32_t jm_iface = memcmp(ls + 0x30, "JOBCRT Ver", 10) == 0 ? ctx_ls + 0x30 : 0;
+    { static int _f54v = -1; static unsigned _f54n[32];
+      if (_f54v < 0) _f54v = ps3_env_once("SPURS_JOB_IODUMP") ? 1 : 0;
+      if (_f54v && jm_iface && image_id >= 0 && image_id < 32 &&
+          (++_f54n[image_id] <= 4u || (_f54n[image_id] % 8192u) == 0))
+          fprintf(stderr, "[fl54-crt] job 0x%08X img=%d run=%u: \"%c%c%c%c%c%c%c%c%c%c%c%c\" -> jm2 iface 0x%05X\n",
+                  job_ea, image_id, _f54n[image_id], ls[0x30], ls[0x31], ls[0x32], ls[0x33],
+                  ls[0x34], ls[0x35], ls[0x36], ls[0x37], ls[0x38], ls[0x39], ls[0x3A], ls[0x3B], jm_iface); }
     /* The same crt also reads the SPURS kernel context with ABSOLUTE loads
      * (lqa): spuNum at 0x1C8 (cellSpursGetCurrentSpuId), the trace buffer at
      * 0x210, a trace-enable byte at 0x175. On hardware the kernel owns
@@ -400,6 +431,37 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
      * and trips its parameter guard, which HALTS -- ending the run. So the
      * HALT-ASSERT heqi 0x1650 seen once per jm2 job is NORMAL COMPLETION
      * noise, not a failure: the job's real work finished before the jump. */
+    /* SPURS_JOB_IODUMP=1 (dia 53): retrato dos jobs do CRI Atom do BLUS31004
+     * -- lista DMA de entrada e cabeca do ioBuffer ANTES da execucao; DEPOIS
+     * do run os nao-zeros e o peak do ioBuffer/outBuffer em LS. Primeiras 4
+     * execucoes de cada imagem e depois a cada 8192. O job de audio da fila
+     * (bin 0x01150000) roda ~880x/s e o port 0 do cellAudio fica mudo: isto
+     * diz se ele le algo diferente de zero e se produz algo alem de zero. */
+    static unsigned _f53_ion[32];
+    int _f53_dump = 0;
+    { static int _io = -1; if (_io < 0) _io = ps3_env_once("SPURS_JOB_IODUMP") ? 1 : 0;
+      if (_io && image_id >= 0 && image_id < 32 &&
+          (++_f53_ion[image_id] <= 4u || (_f53_ion[image_id] % 8192u) == 0)) _f53_dump = 1; }
+    if (_f53_dump) {
+        fprintf(stderr, "[fl53-job] img=%d bin=%08X+%u job=%08X run=%u dma:", image_id, ea_bin, size_bin, job_ea, _f53_ion[image_id]);
+        for (uint32_t i = 0; i < n_dma && i < 8u; i++) {
+            uint64_t e = g64(dma_base + i * 8u);
+            fprintf(stderr, " [%08X+%u]", (uint32_t)e, (uint32_t)((e >> 32) & 0x7FFFu)); }
+        fprintf(stderr, " io=0x%05X(%u) out=0x%05X(%u) cache=%u\n", io_ls, io_used, out_ls, size_out, n_cache);
+        for (uint32_t o = 0; o < io_used && o < 0x80u; o += 4u) {
+            if ((o & 15u) == 0) fprintf(stderr, "  io+%02X:", o);
+            fprintf(stderr, " %08X", lsr32(ls + io_ls + o)); }
+        fprintf(stderr, "\n"); fflush(stderr); }
+
+    /* dia 74l (PS3_JOB_X=1): arma o registro das transferencias DESTA execucao do
+     * mix final (imagem 2). So' uma execucao por vez registra; a impressao fica logo
+     * apos o bloco do [jobpcm]. Custo zero sem a variavel. */
+    int _jx_own = 0;
+    { static int _jx_on = 0;
+      if (!_jx_on) _jx_on = ps3_env_once("PS3_JOB_X") ? 1 : -1;
+      g_ps3_jobx.on = (_jx_on > 0);
+      if (_jx_on > 0 && image_id == 2 && !g_ps3_jobx.arm) {
+          g_ps3_jobx.arm = 1; g_ps3_jobx.n = 0; g_ps3_jobx.nch = 0; _jx_own = 1; } }
     spu_run_with_halt(entry, &ctx);
 
     /* Capture the job's outbound mailbox. These are LS POINTERS TO STRINGS for
@@ -409,6 +471,221 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
      * and feeding them into the completion event turned 0x40000000 into a 1 GB
      * allocation request. Kept because the printf service needs them. */
     memcpy(s_job_ls, ctx.ls, SPU_LS_SIZE);   /* keep the store readable */
+    /* FIX dia 74 (PS3_JOBSTATS=<s>): por imagem de job, a cada s segundos de
+     * parede: execucoes, com saida nao-zero (e pico maximo) e com entrada
+     * nao-zero. Diz qual job do CRI Atom trabalha em cada tela (ex.: titulo =
+     * so' BGM) sem o volume do IODUMP. Custo zero sem a variavel. */
+    { static int _j74_on = 0; static time_t _j74_t0, _j74_ts;
+      static unsigned long _j74_n[32], _j74_o[32], _j74_i[32];
+      static float _j74_pk[32]; static uint32_t _j74_bin[32];
+      if (!_j74_on) {
+          const char *_e = ps3_env_once("PS3_JOBSTATS");
+          if (_e) { int _s = atoi(_e);
+                    _j74_on = 1; _j74_t0 = _j74_ts = time(NULL);
+                    fprintf(stderr, "[jobstat] ligado: periodo=%d s\n", _s > 0 ? _s : 1); } }
+      if (_j74_on && image_id >= 0 && image_id < 32) {
+          const char *_pe = ps3_env_once("PS3_JOBSTATS");
+          int _per = _pe ? atoi(_pe) : 1; if (_per < 1) _per = 1;
+          _j74_n[image_id]++; _j74_bin[image_id] = ea_bin;
+          uint32_t _on = 0, _in = 0, _osz = size_out;
+          if ((uint64_t)out_ls + _osz > SPU_LS_SIZE) _osz = (out_ls < SPU_LS_SIZE) ? (uint32_t)(SPU_LS_SIZE - out_ls) : 0u;
+          for (uint32_t _q = 0; _q + 4u <= _osz && _q < 0x8000u; _q += 4u) {
+              uint32_t _w = lsr32(ctx.ls + out_ls + _q) & 0x7FFFFFFFu; if (!_w) continue; _on++;
+              float _f; memcpy(&_f, &_w, 4); if (_f < 0) _f = -_f;
+              if (_f > _j74_pk[image_id]) _j74_pk[image_id] = _f; }
+          if ((uint64_t)io_ls + io_used <= SPU_LS_SIZE)
+              for (uint32_t _q = 0; _q + 4u <= io_used && _q < 0x2000u; _q += 4u)
+                  if (lsr32(ls + io_ls + _q) & 0x7FFFFFFFu) _in++;
+          if (_on) _j74_o[image_id]++; if (_in) _j74_i[image_id]++;
+          time_t _now = time(NULL);
+          if (_now - _j74_t0 >= (time_t)_per) {
+              _j74_t0 = _now;
+              fprintf(stderr, "[jobstat] t=%llds", (long long)(_now - _j74_ts));
+              for (int _i = 0; _i < 32; _i++)
+                  if (_j74_n[_i]) {
+                      fprintf(stderr, " | img%d(%08X) run=%lu out=%lu pk=%.3f in=%lu", _i, _j74_bin[_i],
+                              _j74_n[_i], _j74_o[_i], (double)_j74_pk[_i], _j74_i[_i]);
+                      _j74_n[_i] = _j74_o[_i] = _j74_i[_i] = 0; _j74_pk[_i] = 0.0f; }
+              fprintf(stderr, "\n"); fflush(stderr);
+          }
+      }
+    }
+    /* FIX dia 74d (PS3_JOB_PCM=1): o que os jobs de audio do CRI Atom DEVOLVEM.
+     * O [jobstat] so' le os primeiros 32 KB da saida e so' como float. O decoder
+     * (a imagem do job do tick, saida de 0x19000 B = 16 tracks) e os efeitos
+     * (comando com 8 ponteiros de saida de 0x900 B em io+0x28..0x44) entregam
+     * PCM que ninguem mediu. Por periodo (PS3_JOBPCM_SEC, 2 s): pico float (so'
+     * valores plausiveis) e pico int16 de cada parte de 16 KB da saida e de cada
+     * um dos 8 buffers dos efeitos; nas execucoes do IODUMP, as primeiras
+     * palavras. Custo zero sem a variavel. */
+    { static int _j74d_on = 0; static time_t _j74d_t0, _j74d_ts;
+      static uint32_t _j74d_f[32][8], _j74d_bf[32][8]; static int _j74d_i[32][8], _j74d_bi[32][8];
+      if (!_j74d_on) {
+          if (ps3_env_once("PS3_JOB_PCM")) { _j74d_on = 1; _j74d_t0 = _j74d_ts = time(NULL);
+              fprintf(stderr, "[jobpcm] ligado: pico float/int16 por parte de 16 KB da saida e pelos 8 buffers dos efeitos\n"); } }
+      if (_j74d_on && image_id >= 0 && image_id < 32) {
+          uint32_t _osz = size_out;
+          if ((uint64_t)out_ls + _osz > SPU_LS_SIZE) _osz = (out_ls < SPU_LS_SIZE) ? (uint32_t)(SPU_LS_SIZE - out_ls) : 0u;
+          if (_osz > 0x20000u) _osz = 0x20000u;
+          for (uint32_t _q = 0; _q + 4u <= _osz; _q += 4u) {
+              uint32_t _w = lsr32(ctx.ls + out_ls + _q), _k = _q >> 14; if (_k > 7u) break;
+              uint32_t _a = _w & 0x7FFFFFFFu;   /* modulo do float, por bits */
+              if (_a > 0x30000000u && _a < 0x4A000000u && _a > _j74d_f[image_id][_k]) _j74d_f[image_id][_k] = _a;
+              int _h0 = (int)(int16_t)(_w >> 16), _h1 = (int)(int16_t)_w;
+              if (_h1 < 0) _h1 = -_h1; if (_h0 < 0) _h0 = -_h0;
+              if (_h0 > _j74d_i[image_id][_k]) _j74d_i[image_id][_k] = _h0;
+              if (_h1 > _j74d_i[image_id][_k]) _j74d_i[image_id][_k] = _h1;
+          }
+          if (io_used >= 0x48u && (uint64_t)io_ls + 0x48u <= SPU_LS_SIZE)
+              for (uint32_t _k = 0; _k < 8u; _k++) {
+                  uint32_t _ea = lsr32(ctx.ls + io_ls + 0x28u + _k * 4u);
+                  if (_ea < 0x10000000u || _ea >= 0x80000000u) continue;
+                  for (uint32_t _q = 0; _q + 4u <= 0x900u; _q += 4u) {
+                      uint32_t _w = g32(_ea + _q), _a = _w & 0x7FFFFFFFu;
+                      if (_a > 0x30000000u && _a < 0x4A000000u && _a > _j74d_bf[image_id][_k]) _j74d_bf[image_id][_k] = _a;
+                      int _h0 = (int)(int16_t)(_w >> 16), _h1 = (int)(int16_t)_w;
+                      if (_h1 < 0) _h1 = -_h1; if (_h0 < 0) _h0 = -_h0;
+                      if (_h0 > _h1) _h1 = _h0;
+                      if (_h1 > _j74d_bi[image_id][_k]) _j74d_bi[image_id][_k] = _h1;
+                  }
+              }
+          if (_f53_dump) {
+              fprintf(stderr, "  pcm-dump: out=0x%05X(%u):", out_ls, _osz);
+              for (uint32_t _p2 = 0; _p2 < 8u && (_p2 << 14) < _osz; _p2++) {
+                  fprintf(stderr, " p%u:", _p2);
+                  for (uint32_t _q = 0; _q < 24u; _q += 4u) fprintf(stderr, " %08X", lsr32(ctx.ls + out_ls + (_p2 << 14) + _q));
+              }
+              if (_osz > 0x10000u) {
+                  fprintf(stderr, " | +10000:");
+                  for (uint32_t _q = 0x10000u; _q < 0x10020u; _q += 4u) fprintf(stderr, " %08X", lsr32(ctx.ls + out_ls + _q));
+              }
+              fprintf(stderr, "\n");
+          }
+          /* dia 74i2: no mix final, quantas execucoes da janela tiveram saida
+           * (além do cabecalho) e os primeiros picos -- o padrao tick a tick
+           * de quando a musica passa pelo mixer */
+          if (image_id == 2) {
+              static unsigned _j74d_nz, _j74d_tr; static float _j74d_px[24]; static int _j74d_npx; static time_t _j74d_t3;
+              const char *_pe3 = ps3_env_once("PS3_JOBPCM_SEC");
+              int _pr3 = _pe3 ? atoi(_pe3) : 2; if (_pr3 < 1) _pr3 = 1;
+              time_t _nw3 = time(NULL);
+              uint32_t _mx = 0;
+              for (uint32_t _q = 0x100; _q + 4u <= _osz && _q < 0x8000u; _q += 4u) {
+                  uint32_t _a = lsr32(ctx.ls + out_ls + _q) & 0x7FFFFFFFu; if (_a > _mx) _mx = _a; }
+              _j74d_tr++;
+              if (_mx > 0x3A83126Eu) {       /* > 0.001 */
+                  _j74d_nz++;
+                  if (_j74d_npx < 24) { memcpy(&_j74d_px[_j74d_npx++], &_mx, 4); }
+              }
+              if (_nw3 - _j74d_t3 >= (time_t)_pr3) {
+                  _j74d_t3 = _nw3;
+                  extern unsigned long long ps3_ms_now(void);
+                  fprintf(stderr, "[jobtick] at=%llu t=%llds mix: %u de %u execucoes com saida; picos:", ps3_ms_now(), (long long)(_nw3 - _j74d_ts), _j74d_nz, _j74d_tr);
+                  for (int _k = 0; _k < _j74d_npx; _k++) fprintf(stderr, " %.3g", (double)_j74d_px[_k]);
+                  fprintf(stderr, "\n");
+                  _j74d_nz = _j74d_tr = _j74d_npx = 0; }
+          }
+          const char *_pe2 = ps3_env_once("PS3_JOBPCM_SEC");
+          int _per2 = _pe2 ? atoi(_pe2) : 2; if (_per2 < 1) _per2 = 1;
+          time_t _now2 = time(NULL);
+          if (_now2 - _j74d_t0 >= (time_t)_per2) {
+              _j74d_t0 = _now2;
+              fprintf(stderr, "[jobpcm] t=%llds img%d(%08X) out=%u f=", (long long)(_now2 - _j74d_ts), image_id, ea_bin, _osz);
+              for (uint32_t _k = 0; _k < 8u; _k++) {
+                  float _v = 0.0f; memcpy(&_v, &_j74d_f[image_id][_k], 4);
+                  fprintf(stderr, "%s%.4g", _k ? "," : "", (double)_v); }
+              fprintf(stderr, " i16=");
+              for (uint32_t _k = 0; _k < 8u; _k++) fprintf(stderr, "%s%d", _k ? "," : "", _j74d_i[image_id][_k]);
+              if (io_used >= 0x48u) {
+                  fprintf(stderr, " | bus f=");
+                  for (uint32_t _k = 0; _k < 8u; _k++) {
+                      float _v = 0.0f; memcpy(&_v, &_j74d_bf[image_id][_k], 4);
+                      fprintf(stderr, "%s%.4g", _k ? "," : "", (double)_v); }
+                  fprintf(stderr, " i16=");
+                  for (uint32_t _k = 0; _k < 8u; _k++) fprintf(stderr, "%s%d", _k ? "," : "", _j74d_bi[image_id][_k]);
+              }
+              fprintf(stderr, "\n"); fflush(stderr);
+              for (uint32_t _k = 0; _k < 8u; _k++) {
+                  _j74d_f[image_id][_k] = _j74d_bf[image_id][_k] = 0u; _j74d_i[image_id][_k] = _j74d_bi[image_id][_k] = 0; }
+          }
+      }
+    }
+    /* dia 74l (PS3_JOB_X=1): fim da execucao do mix final -- pico da saida e a
+     * lista do que ESTA execucao leu (G) e escreveu (P), na ordem: endereco, tamanho,
+     * pico float do bloco; blocos de ate' 64 B trazem as 2 primeiras palavras e os de
+     * parametro mostram com "!" as palavras que mudaram desde a leitura anterior do
+     * mesmo endereco. Imprime a 1a execucao de cada trecho (mudo -> com som e ao
+     * contrario), as 300 primeiras de cada trecho com som e depois 1 em 100.
+     * Resposta a "o que o mixer leu no tick em que a musica passou e no tick em que
+     * ele a zerou". */
+    if (_jx_own) {
+        g_ps3_jobx.arm = 0;
+        uint32_t _xo = size_out, _xm = 0;
+        if ((uint64_t)out_ls + _xo > SPU_LS_SIZE) _xo = (out_ls < SPU_LS_SIZE) ? (uint32_t)(SPU_LS_SIZE - out_ls) : 0u;
+        if (_xo > 0x8000u) _xo = 0x8000u;   /* FIX: o resto do buffer guarda lixo de bit (NaN) e dominava o pico */
+        for (uint32_t _q = 0x100; _q + 4u <= _xo; _q += 4u) {
+            uint32_t _a = lsr32(ctx.ls + out_ls + _q) & 0x7FFFFFFFu; if (_a > _xm) _xm = _a; }
+        static unsigned _jx_st[2]; static int _jx_cur = -1, _jx_seq = 0;
+        int _xk = _xm > 0x3C23D70Au ? 1 : 0;      /* saida acima de 0.01 */
+        int _xfor = (_xk != _jx_cur);
+        if (_xfor) { _jx_cur = _xk; _jx_st[_xk] = 0; }
+        _jx_st[_xk]++;
+        /* ioBuffer do job (conteudo de ANTES do run): imprime quando muda em
+         * relacao a execucao anterior. Teto de 40 linhas por segundo para o rastro
+         * nao engolir o log (as transicoes mudo <-> som passam sempre). */
+        static uint32_t _jx_io[32]; static unsigned long long _jx_tw; static unsigned _jx_np;
+        int _iochg = 0; uint32_t _ioany = 0;
+        if ((uint64_t)io_ls + 0x80u <= SPU_LS_SIZE) {
+            for (uint32_t _q = 0; _q < 32u; _q++) {
+                uint32_t _w = lsr32(ls + io_ls + _q * 4u); _ioany |= _w;
+                if (_w != _jx_io[_q]) { _jx_io[_q] = _w; _iochg = 1; } } }
+        _iochg &= (_ioany != 0u);
+        extern unsigned long long ps3_ms_now(void);
+        unsigned long long _xnow = ps3_ms_now();
+        if (_xnow - _jx_tw >= 1000u) { _jx_tw = _xnow; _jx_np = 0; }
+        int _ximp = _xfor || (_xk && _jx_st[_xk] <= 300u) || (_jx_st[_xk] % 100u) == 0u || g_ps3_jobx.nch || _iochg;
+        if (_ximp && (_xfor || _jx_np < 40u)) {
+            _jx_np++;
+            float _xf = 0.0f; memcpy(&_xf, &_xm, 4);
+            fprintf(stderr, "[jobx] at=%llu seq=%d pk=%.4g st=%u h:", _xnow, _jx_seq++, (double)_xf, _jx_st[_xk]);
+            for (uint32_t _q = 0; _q < 0x40u && out_ls + _q + 4u <= SPU_LS_SIZE; _q += 4u)
+                fprintf(stderr, " %08X", lsr32(ctx.ls + out_ls + _q));
+            if (_iochg) { fprintf(stderr, " io:");
+                for (uint32_t _q = 0; _q < 16u; _q++) fprintf(stderr, " %08X", _jx_io[_q]); }
+            fprintf(stderr, " |");
+            for (int _i = 0; _i < g_ps3_jobx.n; _i++) {
+                const struct ps3_jobx_rec *_xr = &g_ps3_jobx.r[_i];
+                float _pf = 0.0f; memcpy(&_pf, &_xr->pk, 4);
+                fprintf(stderr, " %c%08X/%u/%.3g", _xr->put ? 'P' : 'G', _xr->ea, _xr->sz, (double)_pf);
+                if (!_xr->put && _xr->sz == 1536u) fprintf(stderr, "~%08X", _xr->cs);
+                if (_xr->sz <= 64u) fprintf(stderr, "{%08X %08X}", _xr->w0, _xr->w1);
+                for (int _c = 0; _c < _xr->nch; _c++) fprintf(stderr, "!%u=%g", _xr->ci[_c], (double)_xr->cv[_c]);
+            }
+            if (g_ps3_jobx.n >= PS3_JOBX_N) fprintf(stderr, " (+transferencias nao registradas)");
+            fprintf(stderr, "\n");
+        }
+        g_ps3_jobx.n = 0; g_ps3_jobx.nch = 0;
+    }
+    /* FIX dia 54 (SPURS_JOB_INOUT_WB=1): com useInOutBuffer = 1 o buffer de
+     * entrada do job tambem e de saida -- o jm2 o devolve a memoria pelos
+     * MESMOS elementos da lista DMA depois da execucao. O HLE carregava a lista
+     * e jogava o buffer fora: o que o job escrevesse ali nunca chegava ao PPU
+     * (o job de audio do CRI Atom, bin 0x01150000, tem useInOutBuffer = 1).
+     * Devolve so os elementos que o job alterou (16 em 16 bytes, como a lista
+     * foi carregada); `ls` ainda guarda o conteudo de ANTES do run. */
+    unsigned _f54_wb = 0;
+    { static int _f54wb = -1; if (_f54wb < 0) _f54wb = ps3_env_once("SPURS_JOB_INOUT_WB") ? 1 : 0;
+      if (_f54wb && use_io && io_used) {
+          uint32_t _cur = io_ls;
+          for (uint32_t i = 0; i < n_dma; i++) {
+              uint64_t e  = g64(dma_base + i * 8u);
+              uint32_t sz = (uint32_t)((e >> 32) & 0x7FFFu), eal = (uint32_t)e;
+              if (!sz || !eal) continue;
+              uint32_t _rsz = (sz + 15u) & ~15u;
+              if (_cur + _rsz > SPU_LS_SIZE) break;
+              if (memcmp(ctx.ls + _cur, ls + _cur, _rsz) != 0) {
+                  memcpy(vm_base + eal, ctx.ls + _cur, sz); _f54_wb++; }
+              _cur += _rsz; } } }
     /* TEMP SPURS_JOB_LSWORD=<img>:<lsa>: after a job of that image, print the
      * LS word at lsa and every other LS offset holding the same value. */
     { static int img = -2; static uint32_t lsa; static int n = 0;
@@ -434,6 +711,33 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
     g_spurs_job_mbox_valid = g_spurs_job_mbox || g_spurs_job_mbox_intr;
     { uint32_t _cb = g32(job_ea + 0x4C);
       g_spurs_job_cmd = _cb ? (g32(_cb) >> 16) : 0; }
+    if (_f53_dump) {
+        uint32_t _nz = 0, _cnt = 0, _inz = 0, _icnt = 0; float _pk = 0.0f;
+        for (uint32_t o = 0; o + 4u <= size_out && o < 0x8000u; o += 4u) {
+            uint32_t _w = lsr32(ctx.ls + out_ls + o); _cnt++;
+            if (_w & 0x7FFFFFFFu) { _nz++; uint32_t _a = _w & 0x7FFFFFFFu; float _f;
+                memcpy(&_f, &_a, 4); if (_f < 0) _f = -_f; if (_f > _pk) _pk = _f; } }
+        for (uint32_t o = 0; o + 4u <= io_used && o < 0x2000u; o += 4u) {
+            _icnt++; if (lsr32(ctx.ls + io_ls + o) & 0x7FFFFFFFu) _inz++; }
+        fprintf(stderr, "  pos: io nz=%u/%u | out nz=%u/%u pk=%.5f | status=0x%X stop=0x%X pc=0x%05X mbox=0x%08X\n",
+                _inz, _icnt, _nz, _cnt, (double)_pk, ctx.status, ctx.stop_code,
+                (uint32_t)ctx.pc, g_spurs_job_mbox);
+        /* dia 54: o que sobrou do contexto depois do crt (ele guarda o ponteiro
+         * da interface e zera os 28 bits baixos de +0x14), quantas palavras o
+         * job mudou no buffer de entrada/saida, quantos elementos foram
+         * devolvidos a memoria e o numero de passos do lift. */
+        { uint32_t _dif = 0;
+          for (uint32_t o = 0; o + 4u <= io_used && o < 0x2000u; o += 4u)
+              if (lsr32(ctx.ls + io_ls + o) != lsr32(ls + io_ls + o)) _dif++;
+          fprintf(stderr, "  ctx pos: +10=%08X +14=%08X +18=%08X +1C=%08X +20=%08X +24=%08X steps=%u | io mudou=%u palavras | inout devolvidos=%u elementos\n",
+                  lsr32(ctx.ls + ctx_ls + 0x10), lsr32(ctx.ls + ctx_ls + 0x14),
+                  lsr32(ctx.ls + ctx_ls + 0x18), lsr32(ctx.ls + ctx_ls + 0x1C),
+                  lsr32(ctx.ls + ctx_ls + 0x20), lsr32(ctx.ls + ctx_ls + 0x24),
+                  ctx.steps, _dif, _f54_wb); }
+        for (uint32_t o = 0; o < io_used && o < 0x80u; o += 4u) {
+            if ((o & 15u) == 0) fprintf(stderr, "  ioPos+%02X:", o);
+            fprintf(stderr, " %08X", lsr32(ctx.ls + io_ls + o)); }
+        fprintf(stderr, "\n"); fflush(stderr); }
     { static int s_t = -1; if (s_t < 0) s_t = ps3_env_once("SPURS_JOB_MBOX") ? 1 : 0;
       static int n = 0;
       if (s_t && PS3_LOG_FIRST(n, 16) && g_spurs_job_mbox_valid)
