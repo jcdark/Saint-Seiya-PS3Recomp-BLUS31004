@@ -17,7 +17,7 @@ The upstream README is preserved at [README_UPSTREAM.md](README_UPSTREAM.md).
 
 ---
 
-## Progress (Dec 25, 2026)
+## Progress (Dec 25–26, 2026)
 
 **Working:**
 
@@ -27,18 +27,23 @@ The upstream README is preserved at [README_UPSTREAM.md](README_UPSTREAM.md).
 - Video: custom D3D12 pipeline (RSX commands → D3D12), first-class flip,
   texture cache, the "T-pose" fix, subtitles.
 - Throne Room freeze fixed (guest-memory page-guard).
-- Audio: background music (title/menu/gameplay), sound effects, movies with
-  audio, and voice in most scenes. The fix lives in a hook on the CRI Atom
-  mixer PUT (the game writes gain 0 to almost every slot when ported; the
-  runtime recalibrates per sound type) plus an AGC with hang/ceiling and a
-  ramped duck.
+- Audio: background music, sound effects, movies with audio, and **narrator
+  voice in cutscenes** — the port had swapped the track gains (the voice
+  track received music-level gain 0.045 while the background received voice
+  gain 0.9). Streams are now classified by **set**: 6 simultaneous 48 kHz
+  streams = a cutscene, first slot = voice at 0.9 (build 75u11); cutscene
+  music plays at a fixed 0.30 gain without ducking (build 75u12). Both
+  changes were owner-approved by ear ("the narration is perfect now",
+  "the audio is good now").
 
 **Pending (in the project owner's priority order):**
 
-- **Narrator voice in the narration cutscene** (opening): diagnostics proved
-  the PCM arrives at the CRI mixer continuously but does not come out — the
-  "gate" is either the upstream gain calculation or the mixer SPU code.
-  Investigation in progress (builds 75u8+; per-execution mixer traces).
+- Standardize the music/voice balance outside cutscenes (fixed 0.30 music)
+  — currently in no-rebuild testing.
+- Sound starting ~4 s before the matching scene (multi-second frame stalls):
+  root cause found (vertex-shader `D3DCompile` on the FIFO thread, no disk
+  cache in this backend); a disk shader cache is written and compiled in,
+  validation runs pending.
 - **3D render colors** (effect overexposure in gameplay; cutscenes are
   correct) — next front.
 - Fine tuning (smoothing, transitions, performance/FPS) — **last**, by
@@ -46,6 +51,28 @@ The upstream README is preserved at [README_UPSTREAM.md](README_UPSTREAM.md).
 
 The day-by-day progress, with measurements and logs, lives in the project's
 internal reports (not included in this repository).
+
+---
+
+## Bug tracker
+
+| Bug | Status | Notes |
+|---|---|---|
+| No background music anywhere (title/menu/gameplay) | Fixed | Ported CRI mixer writes gain 0 to nearly every slot; runtime recalibrates slot gains per sound type (`PS3_BGM_FIX`). |
+| Right audio channel silent | Fixed | Mono duplication in the final mix path. |
+| Volume constantly rising/falling ("pumping") | Fixed | AGC with hang/slow-descent plus a ramped duck (builds 75u6–75u7). |
+| Narrator voice inaudible in narration cutscenes | Fixed (75u11) | Port swapped track gains: voice track at 0.045, background at 0.9. Streams are now classified by set; first slot of a 6-stream cutscene = voice at 0.9. Owner-approved (boot 332). |
+| Cutscene background music too quiet against the voice | Fixed (75u12) | Cutscene music at fixed 0.30 gain without ducking (`PS3_DEMO_MUSIC_GAIN`). Owner-approved (boot 333). |
+| Menu options invisible (cursor sound, nothing drawn) | Fixed | UI now renders over the 3D backdrop; menu and difficulty screen are shown and selectable. |
+| Freeze in the Throne Room (House of Aries) | Fixed | Guest-memory page-guard (`D75P`/`D75R`). |
+| Characters in T-pose instead of the loading animation | Fixed | RSX/D3D12 backend fix. |
+| Cutscenes without subtitles | Fixed | Owner-confirmed. |
+| Music/voice balance outside cutscenes | In testing | Candidate: fixed 0.30 music; no-rebuild test launcher, owner's ear pending. |
+| Sound starts ~4 s before the matching scene (stalls of up to ~3.4 s) | Fix written | Cause: vertex-shader `D3DCompile` on the FIFO thread (~0.5–0.9 s each), no disk cache in this backend. Disk shader bytecode cache in the tree (`[SHCACHE]`); validation runs pending. |
+| Gallery (Galeria) images/subscreens missing | Open | Reported Dec 25; not re-tested after the recent fixes. |
+| 3D render colors broken in gameplay (overexposed effects) | Open | Next front, by owner's order. Cutscenes render correctly. |
+| Low FPS in heavy scenes (~19–30 fps) | Open | Scheduled last: fine tuning, by owner's directive. |
+| Crash during manual play (~3 min in, `dtor-not-toc` abort) | Open | Known instability, not yet investigated. |
 
 ---
 
