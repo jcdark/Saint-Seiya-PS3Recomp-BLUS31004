@@ -690,6 +690,14 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
         (method >= 0x280 && method <= 0x28C))
         return process_surface_method(state, method, data);
 
+    if (method == 0x1FECu) {   /* DIA 75y1: NV4097_SET_SHADER_PACKER */
+        static u32 vis[8]; static int nv = 0; int k = 0;
+        while (k < nv && vis[k] != data) k++;
+        if (k == nv && nv < 8) { vis[nv++] = data; fprintf(stderr, "[GAMA] shader packer = 0x%08X\n", data); }
+        state->shader_packer = data;
+        return 0;
+    }
+
     /* Texture methods: 0x1A00..0x1A00 + 16*0x20 - 1 */
     if (method >= 0x1A00 && method < 0x1A00 + RSX_MAX_TEXTURES * 0x20)
         return process_texture_method(state, method, data);

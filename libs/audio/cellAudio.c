@@ -28,6 +28,7 @@
  * runtime/ppu/ppu_loader.cpp) para o AGC; instante do ultimo flip
  * (libs/video/cellGcmSys.c) e relogio de sistema, para o [AHOLD]. */
 extern int ps3_bgm_voice_active(void);
+extern float ps3_menu_vol_musica(void);   /* [75x13] volume da musica no menu, 0 a 1 */
 extern unsigned long long cellGcmLastFlipMs(void);
 uint64_t ps3_system_time_us(void);   /* runtime/syscalls/sys_timer.h */
 
@@ -685,6 +686,8 @@ static void audio_mix_one_block(void)
 
     mutex_unlock(&s_audio_mutex);
 
+    double _x13_e = 0.0;   /* [75x13] energia antes do nivelador */
+    for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) _x13_e += (double)s_mix_buffer[i] * s_mix_buffer[i];
     /* DIA 75g3 [AGC]: niveis iguais entre telas (prioridade do dono). Mede o
      * RMS do mix (suavizado ~70 ms) e converte o ganho para o alvo (0.10):
      * sobe DEVAGAR (~1.5 s) para nao re-levantar fade/mudo, desce RAPIDO
@@ -781,6 +784,20 @@ static void audio_mix_one_block(void)
               }
           }
       } }
+    /* [75x13] Volume da musica do menu, DEPOIS do nivelador, que segue intacto: desfaz so' a parte do ganho que ele deu
+     * para compensar a musica baixada. Ganho ate' 1 (som alto, luta) nao muda. */
+    { static float s_f = 1.0f;
+      const float mv = ps3_menu_vol_musica();
+      if (_x13_e > 1e-5) {
+          double s = 0.0; float g, f = 1.0f;
+          for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) s += (double)s_mix_buffer[i] * s_mix_buffer[i];
+          g = (float)sqrt(s / _x13_e);
+          if (g > 1.0f && mv < 1.0f) f = (g * mv > 1.0f ? g * mv : 1.0f) / g;
+          s_f += (f - s_f) * 0.02f;   /* ~0,3 s: sem degrau */
+          if (s_f > 0.9999f) s_f = 1.0f;
+      }
+      if (s_f < 1.0f)
+          for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) s_mix_buffer[i] *= s_f; }
     /* Clip to [-1.0, 1.0] */
     for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
         if (s_mix_buffer[i] > 1.0f) s_mix_buffer[i] = 1.0f;

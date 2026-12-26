@@ -288,6 +288,7 @@ typedef struct {
     u32 unnorm_dim[16][3];  /* unnormalized dimensions for scaling */
     u64 zs;                 /* depth/stencil state, rsx_zs_key (PSO key) */
     rsx_fp_shadow_desc shadow[16];  /* comparacao de sombra por unidade (PSO key) */
+    u64 gama;               /* canais sRGB por unidade (PSO key) */
     ID3D12PipelineState* pso;
 } VPFPEntry;
 /* Guest-FP PSO cache. 16 entries thrashed badly: this title needs far more
@@ -570,6 +571,18 @@ static int perf_on(void)
     if (v < 0) { const char* e = getenv("PERF"); v = e ? atoi(e) : 0; }
     return v;
 }
+/* [PAUSA] DIA 75sh1 (PAUSA_DBG=1): soma por quadro, em s: 0 traducao, 1 D3DCompile ou disco, 2 PSO, 3 textura. */
+static double s_pz[4];
+static int s_pz_n[4];
+static int pz_on(void)
+{
+    static int v = -1;
+    if (v < 0) v = getenv("PAUSA_DBG") ? 1 : 0;
+    return v;
+}
+static double pz_t0(void) { return pz_on() ? perf_now() : 0.0; }
+static void pz_fim(int k, double t0) { if (pz_on()) { s_pz[k] += perf_now() - t0; s_pz_n[k]++; } }
+
 /* [SHCACHE] DIA 75v1: D3DCompile com cache em disco. Um programa de vertice com fluxo leva ~0,6 s para
  * compilar, na thread que consome o FIFO: a tela parava 3-5 s na entrada da cena e o som seguia. A chave
  * e' o HLSL final + alvo + versao do compilador, entao mudar o decompilador invalida sozinho. */
@@ -579,19 +592,35 @@ static unsigned long long shc_fnv(const void* p, size_t n, unsigned long long h)
     for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
     return h;
 }
-static HRESULT shc_compile(const char* src, const char* name, const char* target, ID3DBlob** out, ID3DBlob** err)
+/* PS3_SHADER_CACHE_DIR: outra pasta, para testar sem tocar na do dono. */
+static const char* shc_dir(void)
+{
+    const char* e = getenv("PS3_SHADER_CACHE_DIR");
+    return e && *e && strlen(e) < 300 ? e : "shader_cache_d3d12";
+}
+static int shc_on(void)
 {
     static int on = -1;
-    if (on < 0) { const char* e = getenv("PS3_SHADER_CACHE"); on = (e && e[0] == '0') ? 0 : 1;
-                  if (on) CreateDirectoryA("shader_cache_d3d12", NULL); }
-    const double t0 = perf_now();
-    const size_t len = strlen(src);
+    if (on < 0) { const char* e = getenv("PS3_SHADER_CACHE"); const int v = (e && e[0] == '0') ? 0 : 1;
+                  if (v) CreateDirectoryA(shc_dir(), NULL);
+                  on = v; }
+    return on;
+}
+static unsigned long long shc_chave(const char* src, size_t len, const char* target)
+{
     const unsigned ver = D3D_COMPILER_VERSION;
     unsigned long long h = shc_fnv(target, strlen(target), 14695981039346656037ull);
     h = shc_fnv(&ver, sizeof ver, h);
-    h = shc_fnv(src, len, h);
-    char path[160], tmp[200];
-    snprintf(path, sizeof path, "shader_cache_d3d12/%s_%016llx_%08x.bin", target, h, (unsigned)len);
+    return shc_fnv(src, len, h);
+}
+/* Le do disco ou compila e grava. Pode ser chamada de varias threads. */
+static HRESULT shc_obter(const char* src, const char* name, const char* target, ID3DBlob** out, ID3DBlob** err, int* do_disco)
+{
+    const int on = shc_on();
+    const size_t len = strlen(src);
+    const unsigned long long h = shc_chave(src, len, target);
+    char path[400], tmp[440];
+    snprintf(path, sizeof path, "%s/%s_%016llx_%08x.bin", shc_dir(), target, h, (unsigned)len);
     unsigned long long hd[3];   /* chave, tamanho e soma do bytecode */
     HRESULT hr = E_FAIL;
     int hit = 0;
@@ -620,9 +649,18 @@ static HRESULT shc_compile(const char* src, const char* name, const char* target
             }
         }
     }
+    *do_disco = hit;
+    return hr;
+}
+static HRESULT shc_compile(const char* src, const char* name, const char* target, ID3DBlob** out, ID3DBlob** err)
+{
+    const double t0 = perf_now();
+    int hit = 0;
+    const HRESULT hr = shc_obter(src, name, target, out, err, &hit);
+    pz_fim(1, t0);
     { static int nlog = 0;
       if (nlog < 400) { nlog++;
-          fprintf(stderr, "[SHCACHE] %s %s %016llx %.1f ms%c", hit ? "disco" : "compilou", name, h,
+          fprintf(stderr, "[SHCACHE] %s %s %016llx %.1f ms%c", hit ? "disco" : "compilou", name, shc_chave(src, strlen(src), target),
                   (perf_now() - t0) * 1000.0, 10); } }
     return hr;
 }
@@ -851,7 +889,13 @@ static void scene_step(void)
 }
 
 /* [DIA73] Menu do aplicativo e tamanho da janela. */
-enum { ID_GAME_RESET = 1001, ID_GAME_EXIT = 1002, ID_WIN_1X = 1011, ID_WIN_2X = 1012, ID_WIN_FULL = 1013, ID_WIN_1080 = 1014 };
+enum { ID_GAME_RESET = 1001, ID_GAME_EXIT = 1002, ID_GAME_RESET_JA = 1003, ID_WIN_1X = 1011, ID_WIN_2X = 1012, ID_WIN_FULL = 1013, ID_WIN_1080 = 1014,
+       ID_IDIOMA = 1020 /* +indice do jogo, ate 1025 */, ID_LIBERAR = 1031, ID_SHADERS = 1041,
+       ID_BOTOES = 1051 /* +0 PS3, +1 Xbox */ };
+#define SHADERS_INI ".\\port_shaders.ini"   /* [75sh2] [port] preparar=0 desliga o preparo ao abrir */
+static void prep_ligar(int on);             /* rsx_d3d12_preparo.h */
+static void prep_titulo(char* tb, size_t n);
+#define PORT_INI ".\\port_opcoes.ini"      /* [75x8] lido por game/port_opcoes.h */
 static HMENU s_app_menu, s_app_menu_win;
 static int   s_win_mode = 1;                 /* 1 = 1:1, 2 = 2x, 3 = tela cheia, 4 = 1080p */
 static u32   s_win_w = 1280, s_win_h = 720;  /* backbuffer = resolucao original do jogo */
@@ -872,7 +916,7 @@ static void enable_dpi_awareness(void)
 static int window_mode_from_env(void)
 {
     const char* e = getenv("PS3_WINDOW");
-    if (!e || !*e) return 1;
+    if (!e || !*e) return (int)GetPrivateProfileIntA("port", "janela", 1, PORT_INI);   /* [75x15] ultima escolha */
     if (!_stricmp(e, "2x")) return 2;
     if (!_stricmp(e, "1080") || !_stricmp(e, "1080p")) return 4;
     if (!_stricmp(e, "full") || !_stricmp(e, "fullscreen")) return 3;
@@ -960,11 +1004,17 @@ static void ui_relaunch_at_exit(void)
     fflush(stderr);
 }
 
-static void request_reset(HWND hwnd)
+/* chave/valor: opcao gravada em PORT_INI so' se o reinicio for confirmado; NULL = so' reiniciar.
+ * pergunta NULL = reinicia sem perguntar */
+static void request_reset(HWND hwnd, const char* pergunta, const char* chave, const char* valor)
 {
-    if (MessageBoxA(hwnd, "Reiniciar o jogo do inicio?\nA sessao atual sera encerrada.",
+    if (pergunta && MessageBoxA(hwnd, pergunta,
                     "ps3recomp - Reset", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDOK)
         return;
+    if (chave && !WritePrivateProfileStringA("port", chave, valor, PORT_INI)) {
+        MessageBoxA(hwnd, "Nao foi possivel gravar a opcao.", "ps3recomp", MB_OK | MB_ICONWARNING);
+        return;
+    }
     fprintf(stderr, "[UI] RESET: pedido de reinicio (menu ou tecla F9)\n");
     const char* flag = getenv("PS3_RESET_FILE");
     if (flag && *flag) {
@@ -978,6 +1028,21 @@ static void request_reset(HWND hwnd)
     DestroyWindow(hwnd);
 }
 
+/* [75x12] Reinicio pedido pelo jogo (Opcoes > Idioma), de qualquer thread. */
+void ps3_reiniciar_jogo(void)
+{
+    if (s_d3d.hwnd) PostMessageA(s_d3d.hwnd, WM_COMMAND, ID_GAME_RESET_JA, 0);
+}
+
+/* [75x15] Linha Resolucao de Opcoes > Tela: 1 = 1280x720, 4 = 1920x1080, o mesmo da barra Janela. */
+int ps3_janela_modo(void) { return s_win_mode; }
+void ps3_janela_pedir(int modo)
+{
+    if (s_d3d.hwnd) PostMessageA(s_d3d.hwnd, WM_COMMAND, modo == 4 ? ID_WIN_1080 : ID_WIN_1X, 0);
+}
+
+#define PERGUNTA_RESET "Reiniciar o jogo do inicio?\nA sessao atual sera encerrada."
+
 static LRESULT CALLBACK d3d12_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -990,12 +1055,37 @@ static LRESULT CALLBACK d3d12_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
-        case ID_GAME_RESET: request_reset(hwnd); return 0;
+        case ID_GAME_RESET: request_reset(hwnd, PERGUNTA_RESET, NULL, NULL); return 0;
+        case ID_GAME_RESET_JA: request_reset(hwnd, NULL, NULL, NULL); return 0;
+        case ID_IDIOMA: case ID_IDIOMA + 1: case ID_IDIOMA + 2: case ID_IDIOMA + 3: case ID_IDIOMA + 4: case ID_IDIOMA + 5: {
+            const char v[2] = { (char)('0' + LOWORD(wp) - ID_IDIOMA), 0 };
+            request_reset(hwnd, "Trocar o idioma dos textos e reiniciar o jogo?\nO que nao foi salvo sera perdido.", "idioma", v);
+            return 0;
+        }
+        case ID_BOTOES: case ID_BOTOES + 1: {   /* [75x14] so' o desenho; as teclas nao mudam */
+            const char v[2] = { (char)('0' + LOWORD(wp) - ID_BOTOES), 0 };
+            request_reset(hwnd, "Trocar o desenho dos botoes e reiniciar o jogo?\nO que nao foi salvo sera perdido.", "botoes", v);
+            return 0;
+        }
+        case ID_LIBERAR:
+            request_reset(hwnd, "Liberar os personagens que nao sao DLC e reiniciar o jogo?\n"
+                          "O save atual sera copiado antes. O que nao foi salvo sera perdido.", "liberar_personagens", "1");
+            return 0;
+        case ID_SHADERS: {
+            const int on = !(GetMenuState(s_app_menu, ID_SHADERS, MF_BYCOMMAND) & MF_CHECKED);
+            CheckMenuItem(s_app_menu, ID_SHADERS, on ? MF_CHECKED : MF_UNCHECKED);
+            if (!WritePrivateProfileStringA("port", "preparar", on ? "1" : "0", SHADERS_INI))
+                MessageBoxA(hwnd, "Nao foi possivel gravar a opcao.", "ps3recomp", MB_OK | MB_ICONWARNING);
+            prep_ligar(on);
+            return 0;
+        }
         case ID_GAME_EXIT: s_d3d.window_closed = 1; DestroyWindow(hwnd); return 0;
         case ID_WIN_1X: case ID_WIN_2X: case ID_WIN_FULL: case ID_WIN_1080: {
             int m = LOWORD(wp) == ID_WIN_1X ? 1 : (LOWORD(wp) == ID_WIN_2X ? 2 :
                    (LOWORD(wp) == ID_WIN_1080 ? 4 : 3));
+            const char v[2] = { (char)('0' + m), 0 };
             window_apply_mode(hwnd, m, s_win_w, s_win_h);
+            WritePrivateProfileStringA("port", "janela", v, PORT_INI);   /* [75x15] vale na proxima abertura */
             return 0;
         }
         }
@@ -1004,7 +1094,7 @@ static LRESULT CALLBACK d3d12_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (s_win_mode != 3) window_apply_mode(hwnd, s_win_mode, s_win_w, s_win_h);
         return 0;
     case WM_KEYDOWN:
-        if (wp == VK_F9) { request_reset(hwnd); return 0; }      /* [DIA73] reset pelo teclado */
+        if (wp == VK_F9) { request_reset(hwnd, PERGUNTA_RESET, NULL, NULL); return 0; }      /* [DIA73] reset pelo teclado */
         if (wp == VK_F11) { window_apply_mode(hwnd, s_win_mode == 3 ? 1 : 3, s_win_w, s_win_h); return 0; }   /* [DIA73] tela cheia */
         if (wp == VK_ESCAPE) {
             s_d3d.window_closed = 1;
@@ -1042,6 +1132,32 @@ static HWND create_window(u32 width, u32 height, const char* title)
         AppendMenuA(s_app_menu_win, MF_STRING, ID_WIN_FULL, "&Tela cheia\tF11");
         AppendMenuA(s_app_menu, MF_POPUP, (UINT_PTR)mg, "&Jogo");
         AppendMenuA(s_app_menu, MF_POPUP, (UINT_PTR)s_app_menu_win, "&Janela");
+        /* [75x8] so' textos: o jogo tem um unico conjunto de vozes */
+        HMENU mi = CreatePopupMenu(), mp = CreatePopupMenu();
+        AppendMenuA(mi, MF_STRING, ID_IDIOMA, "&Automatico (idioma do Windows)");
+        AppendMenuA(mi, MF_STRING, ID_IDIOMA + 4, "&Portugu\xEAs");
+        AppendMenuA(mi, MF_STRING, ID_IDIOMA + 3, "&Espa\xF1ol");
+        AppendMenuA(mi, MF_STRING, ID_IDIOMA + 1, "E&nglish");
+        AppendMenuA(mi, MF_STRING, ID_IDIOMA + 2, "&Fran\xE7" "ais");
+        AppendMenuA(mi, MF_STRING, ID_IDIOMA + 5, "&Italiano");
+        UINT idi = GetPrivateProfileIntA("port", "idioma", 0, PORT_INI);
+        CheckMenuItem(mi, ID_IDIOMA + (idi <= 5 ? idi : 0), MF_CHECKED);
+        AppendMenuA(mp, MF_STRING, ID_LIBERAR, "&Liberar todos (exceto DLC)");
+        AppendMenuA(s_app_menu, MF_POPUP, (UINT_PTR)mi, "&Idioma");
+        AppendMenuA(s_app_menu, MF_POPUP, (UINT_PTR)mp, "&Personagens");
+        HMENU mb = CreatePopupMenu();
+        AppendMenuA(mb, MF_STRING, ID_BOTOES, "&PS3");
+        AppendMenuA(mb, MF_STRING, ID_BOTOES + 1, "&Xbox");
+        const UINT bot = GetPrivateProfileIntA("port", "botoes", 1, PORT_INI);   /* mesmo padrao de port_botoes_ligar */
+        CheckMenuItem(mb, ID_BOTOES + (bot <= 1 ? bot : 0), MF_CHECKED);
+        AppendMenuA(s_app_menu, MF_POPUP, (UINT_PTR)mb, "&Bot\xF5" "es");
+        HMENU ms = CreatePopupMenu();
+        AppendMenuA(ms, MF_STRING, ID_SHADERS, "&Preparar shaders (evita travadas)");
+        AppendMenuA(s_app_menu, MF_POPUP, (UINT_PTR)ms, "&Shaders");
+        const char* ep = getenv("PS3_SHADER_PREP");   /* 0/1 vale mais que o arquivo, sem grava-lo */
+        const int prep = ep && *ep ? ep[0] != '0' : GetPrivateProfileIntA("port", "preparar", 1, SHADERS_INI) != 0;
+        CheckMenuItem(ms, ID_SHADERS, prep ? MF_CHECKED : MF_UNCHECKED);
+        prep_ligar(prep);
     }
     /* Keep the display awake (see rsx_null_backend.c). */
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
@@ -2212,6 +2328,10 @@ static void rsx_capture_frame(u32 fi, u32 ndraws, u32 capidx, int with_rts)
            (unsigned long long)s_d3d.frame_count, dir, ndraws);
 }
 
+/* Os decompiladores tem buffers estaticos: jogo e preparo nunca traduzem ao mesmo tempo.
+ * shortcut: a thread de video espera ate' 1 traducao do preparo (poucos ms); se pesar, tornar os estaticos por thread. */
+static SRWLOCK s_dec_lock = SRWLOCK_INIT;
+
 /* Decompile the captured RSX vertex program to HLSL and build the VP PSO
  * (decompiled VS + atlas alpha-test PS). One-shot per program. */
 static void compile_vp(void)
@@ -2221,7 +2341,9 @@ static void compile_vp(void)
     if (!st || st->vp_ucode_bytes < 16 || !s_d3d.vp_root_sig) return;
 
     static char hlsl[64 * 1024];
+    AcquireSRWLockExclusive(&s_dec_lock);
     int ni = rsx_vp_decompile(st->vp_ucode, st->vp_ucode_bytes, hlsl, sizeof hlsl);
+    ReleaseSRWLockExclusive(&s_dec_lock);
     /* Does this VP read vp_c[0..3]? Gates the garbage-projection fallback:
      * programs keeping their MVP elsewhere (gcm/cube: c[256..259]) must not
      * have c[0..3] stomped nor the viewport z-lane overridden. */
@@ -2411,14 +2533,19 @@ static int vp_get_vs(const rsx_state* st)
     u32 vbits = 0;
     { extern int rsx_vp_uses_branch_bits(const u8*, u32);
       if (rsx_vp_uses_branch_bits(vuc, vlen)) vbits = st->transform_branch_bits; }
-    { extern void rsx_vp_set_branch_bits(u32);
-      rsx_vp_set_branch_bits(vbits); }
     if (vbits) hash ^= vbits * 0x9E3779B9u + 0x9E3779B9u;
     for (int i = 0; i < s_d3d.vp_vs_n; i++)
         if (s_d3d.vp_vs[i].hash == hash) return i;
 
     static char hlsl[262144];
+    const double _tv = pz_t0();
+    extern void rsx_vp_set_branch_bits(u32);
+    AcquireSRWLockExclusive(&s_dec_lock);
+    rsx_vp_set_branch_bits(vbits);
     int ni = rsx_vp_decompile(vuc, vlen, hlsl, sizeof hlsl);
+    ReleaseSRWLockExclusive(&s_dec_lock);
+    pz_fim(0, _tv);
+    if (pz_on()) fprintf(stderr, "[VAR] VS hash=%08X bytes=%u bits=%X inicio=%u ni=%d%c", vp_hash_ucode(vuc, vlen), vlen, vbits, vstart, ni, 10);
     if (ni <= 0) {
         /* [VPDBFAIL] (pose T): metade das tentativas de compile falha aqui
          * em silencio (so' programas impares viram slot no cache). Sem o
@@ -2840,6 +2967,71 @@ static int dr_shadow_unit(const D3D12DrawRecord* dr, int u, rsx_fp_shadow_desc* 
     return d->enabled == 1;
 }
 
+/* DIA 75y1: conversao de gama do RSX. PS3_GAMA=0 volta a ignora'-la. */
+#define FP_CTRL_SRGB 0x80000000u   /* bit nosso em fp_ctrl (chave do PSO): saida linear->sRGB */
+static int gama_on(void)
+{
+    static int en = -1;
+    if (en < 0) { const char* a = getenv("PS3_GAMA"); const char* b = getenv("FP_CONSTBUF");
+                  en = !((a && a[0] == '0') || (b && b[0] == '0')); }
+    return en;
+}
+/* 4 bits por unidade: canais RGBA lidos como sRGB. */
+static u64 dr_gama_units(const D3D12DrawRecord* dr)
+{
+    u64 g = 0;
+    for (int u = 0; u < 16; u++)
+        if (dr->tex[u].set)
+            g |= (u64)rsx_texture_gamma_mask(dr->tex[u].fmt, dr->tex[u].ctrl1, dr->tex[u].filter, dr->tex[u].addr) << (4 * u);
+    /* COR_DBG=1: o que o jogo pede por programa (g = gama, x = expansao com sinal, ainda nao aplicada). */
+    { static int dbg = -1; if (dbg < 0) dbg = getenv("COR_DBG") ? 1 : 0;
+      if (dbg) { static u64 vis[256][2]; static int nv = 0; u64 x = 0;
+        for (int u = 0; u < 16; u++) if (dr->tex[u].set)
+            x |= (u64)(rsx_texture_expand_mask(dr->tex[u].fmt, dr->tex[u].ctrl1, dr->tex[u].filter, dr->tex[u].addr) & 15u) << (4 * u);
+        const u64 a = ((u64)dr->fp_addr << 32) | (dr->fp_ctrl ^ (dr->rt_fmt << 8)), b = g ^ (x * 31u); int k = 0;
+        while (k < nv && (vis[k][0] != a || vis[k][1] != b)) k++;
+        if (k == nv && nv < 256) { vis[nv][0] = a; vis[nv++][1] = b;
+            fprintf(stderr, "[COR] fp=0x%08X ctrl=0x%08X rt=0x%08X fmt=0x%X g=%016llX x=%016llX", dr->fp_addr, dr->fp_ctrl,
+                    dr->rt_off, dr->rt_fmt & 0x1Fu, (unsigned long long)g, (unsigned long long)x);
+            for (int u = 0; u < 16; u++) if (dr->tex[u].set) fprintf(stderr, " %d:%02X/%08X", u, dr->tex[u].fmt & 0xFFu, dr->tex[u].addr);
+            fputc(10, stderr); } } }
+    return gama_on() ? g : 0;
+}
+
+static float cor_env(const char* nome)
+{
+    const char* e = getenv(nome); const float v = e ? (float)atof(e) : 1.0f;
+    return v >= 0.5f && v <= 2.5f ? v : 1.0f;   /* fora da faixa (ou texto) = neutro */
+}
+/* DIA 75y2: clareia/satura so' os personagens. O material deles e' o unico que multiplica a textura por ela
+ * mesma (a*a, o que escurece o vermelho); esse trecho do HLSL e' o marcador. Devolve 1 se aplicou. */
+static int cor_personagem(char* hlsl, size_t cap)
+{
+    static float sat = -1.0f, gam = 1.0f;
+    if (sat < 0.0f) { gam = cor_env("PS3_COR_GAMA"); sat = cor_env("PS3_COR_SAT");
+                      fprintf(stderr, "[COR] personagens: gama=%.2f saturacao=%.2f%c", gam, sat, 10); }
+    if (sat == 1.0f && gam == 1.0f) return 0;
+    int marca = 0;
+    for (int r = 0; r < 48 && !marca; r++) {
+        char m[64]; snprintf(m, sizeof m, "(((r[%d]).xyzw) * ((r[%d]).xyzw))", r, r);
+        marca = strstr(hlsl, m) != NULL;
+    }
+    /* Um so' alvo de cor termina em return; varios, em _out.t0. */
+    const int um = strstr(hlsl, "return (_o == _o) ? _o : (float4)0;") != NULL;
+    const char* alvo = um ? "return (_o == _o) ? _o : (float4)0;" : "_out.t0 = (_o0 == _o0) ? _o0 : (float4)0;";
+    const char* v = um ? "_o" : "_out.t0";
+    if (!marca || !strstr(hlsl, alvo)) return 0;
+    char novo[640];
+    snprintf(novo, sizeof novo, "%s\n"
+        "    { float3 _c = saturate(%s.rgb); const float3 _w = float3(0.299, 0.587, 0.114);\n"
+        "      float _l = max(dot(_c, _w), 0.004); _c *= pow(_l, %.4f) / _l;\n"
+        "      _l = dot(_c, _w); _c = max(lerp((float3)_l, _c, %.4f), 0.0);\n"
+        "      %s.rgb = _c / max(1.0, max(_c.r, max(_c.g, _c.b))); }%s",
+        um ? "_o = (_o == _o) ? _o : (float4)0;" : alvo, v, 1.0f / gam, sat, v, um ? "\n    return _o;" : "");
+    hlsl_replace_all(hlsl, cap, alvo, novo);
+    return 1;
+}
+
 /* So' as unidades cuja superficie de profundidade foi achada (tex_ds, laco de SRVs). */
 static void dr_shadow_units(const D3D12DrawRecord* dr, rsx_fp_shadow_desc out[16])
 {
@@ -2847,10 +3039,68 @@ static void dr_shadow_units(const D3D12DrawRecord* dr, rsx_fp_shadow_desc out[16
         if (!dr_shadow_unit(dr, u, &out[u]) || dr->tex_ds[u] < 0) memset(&out[u], 0, sizeof out[u]);
 }
 
+/* Ucode de fragmento -> HLSL final deste backend (= chave do cache). Devolve instrucoes, <= 0 se falhar. */
+static int fp_hlsl(const u8* uc, u32 max, u32 ctrl, u32 cube_mask, const rsx_fp_shadow_desc shadow[16], u32 sh_mask,
+                   const u8 gm[16], int inl, u32 fp_addr, u32 uhash, char* hlsl, size_t cap)
+{
+    static int ctrl_auto = -1;
+    int n;
+    AcquireSRWLockExclusive(&s_dec_lock);
+    if (ctrl_auto < 0) ctrl_auto = getenv("RSX_FP_CTRL_AUTO") ? 1 : 0;
+    const u32 fp_ctrl = ctrl_auto ? RSX_FP_CTRL_AUTO : (ctrl & ~FP_CTRL_SRGB);
+    if (inl) {
+        n = rsx_fp_decompile(uc, max, fp_ctrl, hlsl, cap);
+    } else {
+        /* DIA 75w1: a chave do PSO ignora os VALORES das constantes, entao o shader tem de le-las
+         * do b1 de cada draw (vp_record_cb). Como literais, valiam as do 1o draw que compilou. */
+        u32 nk = 0;
+        n = rsx_fp_decompile_buffered_shadow_color_ex(uc, max, fp_ctrl, cube_mask, shadow, gm,
+                                                hlsl, cap, &nk);
+        if (n <= 0 && sh_mask) {
+            fprintf(stderr, "[SHADOWTEX] fp=0x%08X: leitura de sombra nao suportada (mask=0x%X), sem comparar%c",
+                    fp_addr, sh_mask, 10);
+            static const rsx_fp_shadow_desc sem[16] = {{0}};
+            sh_mask = 0;
+            n = rsx_fp_decompile_buffered_shadow_color_ex(uc, max, fp_ctrl, cube_mask, sem, gm,
+                                                    hlsl, cap, &nk);
+        }
+        /* shortcut: o b1 guarda 64 constantes por draw (o maior programa visto usa 40); se este
+         * aviso aparecer, aumentar VP_FPCB_STRIDE e o limite em vp_record_cb. */
+        if (n > 0 && nk > 64)
+            fprintf(stderr, "[FP] fp=0x%08X usa %u constantes, o b1 so' tem 64%c", fp_addr, nk, 10);
+        if (n > 0) {
+            /* No b1 deste backend as constantes comecam depois de 5 vec4 (ts[20]). */
+            hlsl_replace_all(hlsl, cap, "    float4 fp_constants[",
+                             "    float4 rsx_b1_head[5];\n    float4 fp_constants[");
+            hlsl_replace_all(hlsl, cap, "    float4 fp_alpha;\n};\n",
+                "};\nstatic const float4 fp_alpha = (float4)0;\n"
+                "float _rsx_d24(float4 c) { return dot(c.arg, float3(16711680.0, 65280.0, 255.0)) / 16777215.0; }\n");
+            /* A sombra e' lida da copia colorida da profundidade (dsconv_ps: A,R,G = 24 bits). */
+            if (sh_mask) {
+                static const char* const v[5] = { "depth", "d0", "d1", "d2", "d3" };
+                for (int i = 0; i < 5; i++) {
+                    char f[32], r[48];
+                    snprintf(f, sizeof f, "    float %s = ", v[i]);
+                    snprintf(r, sizeof r, "    float %s = _rsx_d24(", v[i]);
+                    hlsl_replace_all(hlsl, cap, f, r);
+                }
+                hlsl_replace_all(hlsl, cap, ", 0.0).r;", ", 0.0));");
+            }
+        }
+    }
+    if (n <= 0) { static int _e=0; if(PS3_LOG_FIRST(_e, 16)) printf("[FP] decompile fail (fp=0x%08X)\n", fp_addr); ReleaseSRWLockExclusive(&s_dec_lock); return 0; }
+    if ((ctrl & FP_CTRL_SRGB) && rsx_fp_apply_srgb_output(hlsl, cap) < 0)
+        fprintf(stderr, "[GAMA] fp=0x%08X: saida sRGB nao aplicada%c", fp_addr, 10);
+    if (cor_personagem(hlsl, cap)) { static int _n = 0; if (PS3_LOG_FIRST(_n, 40))
+        fprintf(stderr, "[COR] ajuste no fp=0x%08X ucode=%08X%c", fp_addr, uhash, 10); }
+    ReleaseSRWLockExclusive(&s_dec_lock);
+    return n;
+}
+
 static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, int nrt,
                                           DXGI_FORMAT rtfmt, u32 ctrl, u32 cmask, u32 cull,
                                           u32 cube_mask, u32 unnorm_mask, const u32 unnorm_dim[16][3], u64 zs,
-                                          const rsx_fp_shadow_desc shadow_in[16])
+                                          const rsx_fp_shadow_desc shadow_in[16], u64 gama)
 {
     if (nrt < 0) nrt = 0; if (nrt > 4) nrt = 4;   /* 0: a depth-only pass */
     if (rtfmt == 0) rtfmt = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -2906,6 +3156,13 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
         sh_mask &= used;
     }
 
+    u8 gm[16];
+    for (int u = 0; u < 16; u++) gm[u] = (u8)((gama >> (4 * u)) & 15u);
+    if (gama) {
+        const u32 used = rsx_fp_texture_gamma_units(vm_base + off, 4096, gm);
+        for (int u = 0; u < 16; u++) if (!(used & (1u << u))) { gm[u] = 0; gama &= ~(15ull << (4 * u)); }
+    }
+
     s_perf_pso_calls++;
     /* Keyed on the code, not on where it lives. The compiled shader reads its
      * inline constants from the draw's own fp_addr (fp_k[], refilled per draw),
@@ -2924,6 +3181,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
             s_d3d.vp_fp[i].cull == cull &&
             s_d3d.vp_fp[i].cube_mask == cube_mask && s_d3d.vp_fp[i].zs == zs &&
             s_d3d.vp_fp[i].unnorm_mask == unnorm_mask &&
+            s_d3d.vp_fp[i].gama == gama &&
             memcmp(s_d3d.vp_fp[i].shadow, shadow, sizeof shadow) == 0 &&
             (!unnorm_mask || memcmp(s_d3d.vp_fp[i].unnorm_dim, unnorm_dim, sizeof(s_d3d.vp_fp[i].unnorm_dim)) == 0))
             return s_d3d.vp_fp[i].pso;
@@ -2986,51 +3244,17 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
      * it wrote the quad's own depth there, so every depth-tested pass after it
      * (shadows, fog, rain, glows) was rejected.
      * RSX_FP_CTRL_AUTO=1 restores the guess. */
-    static int ctrl_auto = -1;
-    if (ctrl_auto < 0) ctrl_auto = getenv("RSX_FP_CTRL_AUTO") ? 1 : 0;
-    u32 fp_ctrl = ctrl_auto ? RSX_FP_CTRL_AUTO : ctrl;
-    int n;
-    if (consts_inline) {
-        n = rsx_fp_decompile(vm_base + off, 4096, fp_ctrl, hlsl, sizeof(hlsl));
-    } else {
-        /* DIA 75w1: a chave do PSO ignora os VALORES das constantes, entao o shader tem de le-las
-         * do b1 de cada draw (vp_record_cb). Como literais, valiam as do 1o draw que compilou. */
-        u32 nk = 0;
-        n = rsx_fp_decompile_buffered_shadow_ex(vm_base + off, 4096, fp_ctrl, cube_mask, shadow,
-                                                hlsl, sizeof(hlsl), &nk);
-        if (n <= 0 && sh_mask) {
-            fprintf(stderr, "[SHADOWTEX] fp=0x%08X: leitura de sombra nao suportada (mask=0x%X), sem comparar%c",
-                    fp_addr, sh_mask, 10);
-            static const rsx_fp_shadow_desc sem[16] = {{0}};
-            sh_mask = 0;
-            n = rsx_fp_decompile_buffered_shadow_ex(vm_base + off, 4096, fp_ctrl, cube_mask, sem,
-                                                    hlsl, sizeof(hlsl), &nk);
+    if (pz_on()) {
+        fprintf(stderr, "[VAR] FP hash=%08X ctrl=%X cubo=%X gama=%llX unnorm=%X nrt=%d", uhash, ctrl, cube_mask, gama, unnorm_mask, nrt);
+        for (int u = 0; u < 16; u++) {
+            if (shadow[u].enabled) fprintf(stderr, " s%d=%u,%u,%u", u, shadow[u].func, shadow[u].linear, shadow[u].unnormalized);
+            if (unnorm_mask & (1u << u)) fprintf(stderr, " u%d=%ux%u", u, unnorm_dim[u][0], unnorm_dim[u][1]);
         }
-        /* shortcut: o b1 guarda 64 constantes por draw (o maior programa visto usa 40); se este
-         * aviso aparecer, aumentar VP_FPCB_STRIDE e o limite em vp_record_cb. */
-        if (n > 0 && nk > 64)
-            fprintf(stderr, "[FP] fp=0x%08X usa %u constantes, o b1 so' tem 64%c", fp_addr, nk, 10);
-        if (n > 0) {
-            /* No b1 deste backend as constantes comecam depois de 5 vec4 (ts[20]). */
-            hlsl_replace_all(hlsl, sizeof hlsl, "    float4 fp_constants[",
-                             "    float4 rsx_b1_head[5];\n    float4 fp_constants[");
-            hlsl_replace_all(hlsl, sizeof hlsl, "    float4 fp_alpha;\n};\n",
-                "};\nstatic const float4 fp_alpha = (float4)0;\n"
-                "float _rsx_d24(float4 c) { return dot(c.arg, float3(16711680.0, 65280.0, 255.0)) / 16777215.0; }\n");
-            /* A sombra e' lida da copia colorida da profundidade (dsconv_ps: A,R,G = 24 bits). */
-            if (sh_mask) {
-                static const char* const v[5] = { "depth", "d0", "d1", "d2", "d3" };
-                for (int i = 0; i < 5; i++) {
-                    char f[32], r[48];
-                    snprintf(f, sizeof f, "    float %s = ", v[i]);
-                    snprintf(r, sizeof r, "    float %s = _rsx_d24(", v[i]);
-                    hlsl_replace_all(hlsl, sizeof hlsl, f, r);
-                }
-                hlsl_replace_all(hlsl, sizeof hlsl, ", 0.0).r;", ", 0.0));");
-            }
-        }
+        fprintf(stderr, " lido=%X%c", rsx_fp_texture_units(vm_base + off, 4096), 10);
     }
-    if (n <= 0) { static int _e=0; if(PS3_LOG_FIRST(_e, 16)) printf("[FP] decompile fail (fp=0x%08X)\n", fp_addr); return NULL; }
+    const double _tf = pz_t0();
+    const int n = fp_hlsl(vm_base + off, 4096, ctrl, cube_mask, shadow, sh_mask, gm, consts_inline, fp_addr, uhash, hlsl, sizeof hlsl);
+    if (n <= 0) return NULL;
     if (unnorm_mask) {
         rsx_fp_apply_unnorm_scale(hlsl, sizeof(hlsl), unnorm_mask, (const u32 (*)[3])unnorm_dim, cube_mask, 0);
     }
@@ -3229,6 +3453,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
         char* rp = strstr(hlsl, "return r[0];");
         if (rp) memcpy(rp, "return float4(1,0,1,1)", 23);
     }
+    pz_fim(0, _tf);
     ID3DBlob* pb = NULL; ID3DBlob* e = NULL;
     HRESULT hr = shc_compile(hlsl, "guest_fp", "ps_5_0", &pb, &e);
     if (FAILED(hr) || !pb) {
@@ -3336,8 +3561,10 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
     pd.SampleDesc.Count = 1;
 
     ID3D12PipelineState* pso = NULL;
+    const double _tp = pz_t0();
     hr = s_d3d.device->lpVtbl->CreateGraphicsPipelineState(
         s_d3d.device, &pd, &IID_ID3D12PipelineState, (void**)&pso);
+    pz_fim(2, _tp);
     pb->lpVtbl->Release(pb);
     if (FAILED(hr)) {
         static int _e3=0; if (PS3_LOG_FIRST(_e3, 16)) printf("[FP] PSO FAIL (fp=0x%08X, 0x%08lX)\n", fp_addr, hr);
@@ -3371,10 +3598,13 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
         memset(s_d3d.vp_fp[s_d3d.vp_fp_n].unnorm_dim, 0, sizeof(s_d3d.vp_fp[s_d3d.vp_fp_n].unnorm_dim));
     s_d3d.vp_fp[s_d3d.vp_fp_n].zs      = zs;
     memcpy(s_d3d.vp_fp[s_d3d.vp_fp_n].shadow, shadow, sizeof shadow);
+    s_d3d.vp_fp[s_d3d.vp_fp_n].gama = gama;
     s_d3d.vp_fp[s_d3d.vp_fp_n].pso     = pso;
     s_d3d.vp_fp_n++;
     return pso;
 }
+
+#include "rsx_d3d12_preparo.h"
 
 /* Upload the guest texture for a VP draw into a per-frame texture slot
  * (re-uploaded every frame: gcm/cube's plasma animates in guest memory).
@@ -4530,7 +4760,9 @@ static void vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
 static u32 rec_fp_ctrl(void)
 {
     const rsx_state* st = s_d3d.current_rsx_state;
-    return st ? (st->shader_control & FP_CTRL_BITS) : CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS;
+    if (!st) return CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS;
+    const u32 c = st->shader_control & FP_CTRL_BITS;
+    return c | (gama_on() && rsx_fp_srgb_output_enabled(st->shader_packer, c, st->surface_format & 0x1Fu) ? FP_CTRL_SRGB : 0);
 }
 
 /* The draw's depth surface (none when the surface format has no depth), and
@@ -5684,6 +5916,124 @@ static D3D12_CPU_DESCRIPTOR_HANDLE comp38_bb_rtv(u32 fi)
     return rh;
 }
 
+/* [75x13] BRILHO do menu: a tela pronta passa por out = in^expoente logo antes do present. No padrao do jogo o
+ * expoente e' 1 e nada disto roda. Falhou ao criar: segue sem brilho. */
+static ID3D12Resource* s_brilho_tex = NULL;
+static ID3D12DescriptorHeap* s_brilho_heap = NULL;
+static ID3D12RootSignature* s_brilho_rs = NULL;
+static ID3D12PipelineState* s_brilho_pso = NULL;
+static int brilho_init(void)
+{
+    static int estado = 0;   /* 1 = pronto, -1 = falhou */
+    static const char vs[] =
+        "float4 main(uint id : SV_VertexID) : SV_Position {\n"
+        "    float2 p = float2((id << 1) & 2, id & 2);\n"
+        "    return float4(p * float2(2, -2) + float2(-1, 1), 0, 1);\n"
+        "}\n";
+    static const char ps[] =
+        "Texture2D tex : register(t0);\n"
+        "cbuffer c : register(b0) { float e; };\n"
+        "float4 main(float4 pos : SV_Position) : SV_Target {\n"
+        "    float4 c = tex.Load(int3(pos.xy, 0));\n"
+        "    return float4(pow(max(c.rgb, 0.0), e), c.a);\n"
+        "}\n";
+    ID3DBlob *vb = NULL, *pb = NULL, *sig = NULL, *err = NULL;
+    if (estado) return estado > 0;
+    estado = -1;
+    if (FAILED(D3DCompile(vs, sizeof vs - 1, "brilho_vs", NULL, NULL, "main", "vs_5_0", 0, 0, &vb, &err)) ||
+        FAILED(D3DCompile(ps, sizeof ps - 1, "brilho_ps", NULL, NULL, "main", "ps_5_0", 0, 0, &pb, &err)))
+        goto fim;
+    { D3D12_DESCRIPTOR_RANGE rg = {0};
+      D3D12_ROOT_PARAMETER rp[2] = {{0}};
+      D3D12_ROOT_SIGNATURE_DESC rd = {0};
+      rg.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; rg.NumDescriptors = 1;
+      rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+      rp[0].DescriptorTable.NumDescriptorRanges = 1; rp[0].DescriptorTable.pDescriptorRanges = &rg;
+      rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+      rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+      rp[1].Constants.Num32BitValues = 1;
+      rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+      rd.NumParameters = 2; rd.pParameters = rp;
+      if (FAILED(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &err)) ||
+          FAILED(s_d3d.device->lpVtbl->CreateRootSignature(s_d3d.device, 0, sig->lpVtbl->GetBufferPointer(sig),
+                 sig->lpVtbl->GetBufferSize(sig), &IID_ID3D12RootSignature, (void**)&s_brilho_rs)))
+          goto fim; }
+    { D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
+      pd.pRootSignature = s_brilho_rs;
+      pd.VS.pShaderBytecode = vb->lpVtbl->GetBufferPointer(vb); pd.VS.BytecodeLength = vb->lpVtbl->GetBufferSize(vb);
+      pd.PS.pShaderBytecode = pb->lpVtbl->GetBufferPointer(pb); pd.PS.BytecodeLength = pb->lpVtbl->GetBufferSize(pb);
+      pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID; pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+      pd.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+      pd.SampleMask = UINT_MAX; pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+      pd.NumRenderTargets = 1; pd.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM; pd.SampleDesc.Count = 1;
+      if (FAILED(s_d3d.device->lpVtbl->CreateGraphicsPipelineState(s_d3d.device, &pd, &IID_ID3D12PipelineState, (void**)&s_brilho_pso)))
+          goto fim; }
+    { D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
+      D3D12_HEAP_PROPERTIES hp = {0};
+      D3D12_RESOURCE_DESC rd = {0};
+      D3D12_CPU_DESCRIPTOR_HANDLE ch;
+      hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors = 1; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+      hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+      rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+      rd.Width = s_d3d.width; rd.Height = s_d3d.height; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+      rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; rd.SampleDesc.Count = 1;
+      if (FAILED(s_d3d.device->lpVtbl->CreateDescriptorHeap(s_d3d.device, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_brilho_heap)) ||
+          FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &rd,
+                 D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void**)&s_brilho_tex)))
+          goto fim;
+      s_brilho_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_brilho_heap, &ch);
+      s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_brilho_tex, NULL, ch); }
+    estado = 1;
+fim:
+    fprintf(stderr, "[BRILHO] %s%c", estado > 0 ? "pronto" : "FALHOU ao criar: imagem sem ajuste", 10);
+    if (vb) vb->lpVtbl->Release(vb);
+    if (pb) pb->lpVtbl->Release(pb);
+    if (sig) sig->lpVtbl->Release(sig);
+    if (err) err->lpVtbl->Release(err);
+    return estado > 0;
+}
+/* Backbuffer entra e sai em RENDER_TARGET; a textura descansa em COPY_DEST. */
+static void brilho_aplica(u32 fi)
+{
+    extern float cellAvconfExt_brilho_expoente(void);
+    const float e = cellAvconfExt_brilho_expoente();
+    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
+    D3D12_RESOURCE_BARRIER b[2] = {{0}};
+    if ((e > 0.999f && e < 1.001f) || !brilho_init()) return;
+    b[0].Type = b[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b[0].Transition.Subresource = b[1].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b[0].Transition.pResource = s_d3d.render_targets[fi];
+    b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    b[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    cl->lpVtbl->ResourceBarrier(cl, 1, b);
+    cl->lpVtbl->CopyResource(cl, s_brilho_tex, s_d3d.render_targets[fi]);
+    b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    b[1].Transition.pResource = s_brilho_tex;
+    b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    cl->lpVtbl->ResourceBarrier(cl, 2, b);
+    { D3D12_CPU_DESCRIPTOR_HANDLE rh = comp38_bb_rtv(fi);
+      D3D12_GPU_DESCRIPTOR_HANDLE gh;
+      D3D12_VIEWPORT vp = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
+      D3D12_RECT sc = {0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height};
+      ID3D12DescriptorHeap* hp[] = { s_brilho_heap };
+      s_brilho_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_brilho_heap, &gh);
+      cl->lpVtbl->OMSetRenderTargets(cl, 1, &rh, FALSE, NULL);
+      cl->lpVtbl->RSSetViewports(cl, 1, &vp);
+      cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
+      cl->lpVtbl->SetGraphicsRootSignature(cl, s_brilho_rs);
+      cl->lpVtbl->SetPipelineState(cl, s_brilho_pso);
+      cl->lpVtbl->SetDescriptorHeaps(cl, 1, hp);
+      cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 0, gh);
+      cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 1, 1, &e, 0);
+      cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0); }
+    b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
+    cl->lpVtbl->ResourceBarrier(cl, 1, &b[1]);
+}
+
 /* FIX dia 75b: alvo do quad comp38 parametrizavel (backbuffer do frame ou a
  * textura HOLD do composite difido). */
 static void comp38_draw_layer_rtv(u32 fi, int slot, int blend,
@@ -6564,9 +6914,11 @@ static void render_frame(void)
                      _bf == 0x9E /* D8R8G8B8 linear: os planos de video do movie (0xBE) */)) {
                     double _tt = perf_on() ? perf_now() : 0.0;
                     int _cube = dr->tex[_u].cube && (dr_cube_mask(dr) & (1u << _u));
+                    const double _tx = pz_t0();
                     int ts = vp_upload_tex_slot(dr->tex[_u].off, dr->tex[_u].w,
                                                 dr->tex[_u].h, dr->tex[_u].fmt,
                                                 _cube, dr->tex[_u].mips, dr->tex[_u].pitch);
+                    pz_fim(3, _tx);
                     if (perf_on()) { s_perf_tex += perf_now() - _tt; s_perf_ntex++;
                         s_perf_texbytes += (u64)dr->tex[_u].w * dr->tex[_u].h * 4u; }
                     /* Both forms of the offset are in hand here; the filters
@@ -6608,7 +6960,7 @@ static void render_frame(void)
                                        dr->rt_off ? rsx_surface_dxgi(dr->rt_fmt)
                                                   : DXGI_FORMAT_R8G8B8A8_UNORM,
                                        dr->fp_ctrl, dr->cmask, dr->cull, dr_cube_mask(dr),
-                                       unnorm_mask, unnorm_dim, dr->zs_key, shadow);
+                                       unnorm_mask, unnorm_dim, dr->zs_key, shadow, dr_gama_units(dr));
         if (perf_on()) s_perf_pso += perf_now() - _ps0;
     }
 
@@ -7115,7 +7467,7 @@ static void render_frame(void)
                                                            : DXGI_FORMAT_R8G8B8A8_UNORM,
                                                 dr->fp_ctrl, dr->cmask, dr->cull,
                                                 dr_cube_mask(dr),
-                                                unnorm_mask, unnorm_dim, dr->zs_key, shadow) : NULL;
+                                                unnorm_mask, unnorm_dim, dr->zs_key, shadow, dr_gama_units(dr)) : NULL;
                 if (dpso) s_d3d12_stats.vp_guest_fp++;
                 else s_d3d12_stats.vp_fallback_ps++;   /* no guest FP, or its PSO failed */
                 s_d3d.cmd_list->lpVtbl->SetPipelineState(s_d3d.cmd_list,
@@ -7510,6 +7862,7 @@ skip_dump_consider: ;
             s_hold_pick_off == 0x01520000u && s_hold_cnt_b >= 1u && s_hold_cnt_b <= 64u &&
             ui_hold_init())
             ui_hold_capture(fi);
+        if (s_present_this_frame) brilho_aplica(fi);   /* [75x13] so' uma vez por quadro apresentado */
         /* Transition render target to PRESENT state */
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
@@ -7705,6 +8058,15 @@ skip_dump_consider: ;
     s_d3d.frame_count++;
 
     scene_step();   /* [DIA73] indicador de cena na barra de titulo */
+    if (pz_on()) {
+        static double ant = 0.0; const double ag = perf_now(), dt = ag - ant;
+        if (ant > 0.0 && dt > 0.045)
+            fprintf(stderr, "[PAUSA] cena=%u t=%.1f total=%.0f traducao=%.0f/%d compila=%.0f/%d pso=%.0f/%d textura=%.0f/%d resto=%.0f draws=%u%c",
+                    s_scene.number, (double)(GetTickCount64() - s_scene_t0) / 1000.0, dt * 1e3, s_pz[0] * 1e3, s_pz_n[0],
+                    s_pz[1] * 1e3, s_pz_n[1], s_pz[2] * 1e3, s_pz_n[2], s_pz[3] * 1e3, s_pz_n[3],
+                    (dt - s_pz[0] - s_pz[1] - s_pz[2] - s_pz[3]) * 1e3, s_dbg_last_draws, 10);
+        ant = ag; memset(s_pz, 0, sizeof s_pz); memset(s_pz_n, 0, sizeof s_pz_n);
+    }
     /* RPCS3-style titlebar stats, refreshed once a second: presented FPS,
      * draw count of the last frame, and the backbuffer size. */
     {
@@ -7720,6 +8082,7 @@ skip_dump_consider: ;
                         s_scene.usm_opens, s_scene.usm_closes, g_fs_usm_name,
                         s_tframes * 1000.0 / (double)(tnow - s_tt0),
                         scene_draws(&s_scene), s_d3d.width, s_d3d.height);
+            prep_titulo(tb, sizeof tb);
             SetWindowTextA(s_d3d.hwnd, tb);
             s_tframes = 0;
             s_tt0 = tnow;

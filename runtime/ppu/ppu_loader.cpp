@@ -2789,6 +2789,23 @@ static int _v75_find(uint32_t ea, uint32_t* off_out)
     }
     return -1;
 }
+/* [75x13] Volumes do menu de som: 0x015DCCD4 = musica, voz, efeitos (float 0..1; 10 no menu = 1,0).
+ * A memoria nasce zerada: vale 1,0 ate' o jogo gravar o primeiro valor. */
+static int bgm_voice_active(void);
+static float menu_vol(int k)
+{
+    static bool pronto = false;
+    float v[3];
+    if (!vm_base) return 1.0f;
+    for (int n = 0; n < 3; n++) v[n] = _v75_w2f(_v75_be(vm_base + 0x015DCCD4u + 4u * (uint32_t)n));
+    if (!pronto) {
+        if (v[0] == 0.0f && v[1] == 0.0f && v[2] == 0.0f) return 1.0f;
+        pronto = true;
+    }
+    return (v[k] >= 0.0f && v[k] <= 1.0f) ? v[k] : 1.0f;
+}
+/* Para o ajuste DEPOIS do nivelador (cellAudio.c). Com fala no ar vale 1: a fala nao muda. */
+extern "C" float ps3_menu_vol_musica(void) { return bgm_voice_active() ? 1.0f : menu_vol(0); }
 /* DIA 75u3 [MOVIE]: grava o ganho do filme (big-endian) em p (0 = so' devolve a
  * palavra, para o store escalar) e loga as primeiras PS3_MOVIE_LOG (16) vezes. */
 static uint32_t bgm_movie_write(uint8_t* p, uint32_t ea, uint32_t off, uint32_t cur)
@@ -2985,7 +3002,7 @@ static float bgm_music_gain(int i)
         if (ag < 0.0f) { const char* e = getenv("PS3_AMB_GAIN"); ag = e ? (float)atof(e) : 0.03f; }
         return ag;
     }
-    return ((g_demo_mus >> i) & 1u) ? dg : g_bgm_gain * bgm_gain_now();
+    return (((g_demo_mus >> i) & 1u) ? dg : g_bgm_gain * bgm_gain_now()) * menu_vol(0);   /* [75x13] volume da musica do menu */
 }
 extern "C" uint32_t ps3_bgm_fix_word(uint32_t ea, uint32_t w)   /* dia 74o: visivel ao store inline */
 {

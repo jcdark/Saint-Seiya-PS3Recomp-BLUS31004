@@ -15,6 +15,7 @@
  */
 #define PPU_NO_INLINE_STORES   /* declares its own out-of-line vm_write32/64 below */
 #include "../memory/vm_watch_hooks.h"
+#include <vector>
 #include <errno.h>
 #include "ppu_recomp.h"      /* ppu_context */
 #include "../../libs/filesystem/edat.h"
@@ -148,8 +149,24 @@ extern "C" void ps3_vfs_ps3game_fallback(char* path, size_t cap);
 
 /* Translate a guest path to a host path under ppu_vfs_root. Known PS3 mount
  * prefixes are stripped; the rest is appended to the root. */
+/* [75x11] Pasta da dublagem pt-BR; vazia = desligada (port_ptbr_ligar, port_opcoes.h). */
+extern "C" { char g_port_ptbr[512] = ""; }
 static void host_path(char* out, size_t cap, const char* guest)
 {
+    if (g_port_ptbr[0] && guest) {
+        static const char pac[] = "/dev_hdd0/port_ptbr", film[] = "resource/movie/";
+        const char* m = strstr(guest, film);
+        if (strncmp(guest, pac, sizeof pac - 1) == 0) {
+            snprintf(out, cap, "%s%s", g_port_ptbr, guest + sizeof pac - 1);
+            for (char* p = out; *p; p++) if (*p == '\\') *p = '/';
+            return;
+        }
+        if (m && strstr(m, ".usm")) {
+            struct stat st;
+            snprintf(out, cap, "%s/%s", g_port_ptbr, m);
+            if (stat(out, &st) == 0) return;   /* sem filme dublado: segue o original */
+        }
+    }
     if (guest && (strcmp(guest, "/dev/null") == 0 || strcmp(guest, "dev/null") == 0)) {
 #ifdef _WIN32
         snprintf(out, cap, "NUL");
@@ -421,6 +438,67 @@ static void fs_log_pos(int fd, int write, int64_t offset, uint64_t size, size_t 
     if (write || fd < 0 || fd >= FS_MAX || !fs_pos_match(g_fd_path[fd])) return;
     fprintf(stderr, "[fso] read fd=%d off=%lld size=%llu -> %zu %s\n", fd,
             (long long)offset, (unsigned long long)size, n, g_fd_path[fd]);
+}
+
+/* [75x15] Titulo "Liberar Conteudo" (1024x64, DXT5, 65536 bytes) por cima da faixa "INSTALAR DADOS" do MENU_TITLE.emb,
+ * em PT e ES, so' na memoria. shortcut: posicoes fixas do resource.cpk do BLUS31004; outra versao pede novas. */
+static const uint8_t* titulo_liberar(void)
+{
+    static uint8_t d[65536];
+    static const bool ok = [] {
+        FILE* a = fopen("../../../../arte/titulos_novos/titulo_liberar_tudo.dxt5", "rb");
+        if (!a) return false;
+        const bool cheio = fread(d, 1, sizeof d, a) == sizeof d;
+        fclose(a);
+        fprintf(stderr, "[OPCOES] titulo Liberar: %s\n", cheio ? "arte propria" : "arquivo incompleto, ignorado");
+        return cheio;
+    }();
+    return ok ? d : nullptr;
+}
+extern "C" int port_titulo_liberar(void) { return titulo_liberar() != nullptr; }
+/* [75x14] Icones de botao de outro controle por cima das folhas do resource.cpk, so' na memoria.
+ * Caminho posto por port_botoes_ligar (port_opcoes.h); vazio = desenho do PS3. Formato: ferramentas/botoes_empacotar.py. */
+extern "C" { char g_port_botoes[512] = ""; }
+struct BotLugar { uint64_t pos; uint32_t tam, ini; };
+static void fs_botoes(int fd, int64_t pos, uint32_t buf, size_t n)
+{
+    static std::vector<uint8_t> d;
+    static const uint32_t q = [] () -> uint32_t {
+        FILE* a = g_port_botoes[0] ? fopen(g_port_botoes, "rb") : nullptr;
+        if (!a) return 0;
+        d.resize(16u << 20);
+        d.resize(fread(d.data(), 1, d.size(), a));
+        fclose(a);
+        uint32_t c = 0;
+        bool ok = d.size() >= 8 && !memcmp(d.data(), "BOT1", 4);
+        if (ok) { memcpy(&c, d.data() + 4, 4); ok = c <= 1024 && 8 + (size_t)c * sizeof(BotLugar) <= d.size(); }
+        for (uint32_t i = 0; ok && i < c; i++) {
+            BotLugar l;
+            memcpy(&l, d.data() + 8 + i * sizeof l, sizeof l);
+            ok = (uint64_t)l.ini + l.tam <= d.size();
+        }
+        fprintf(stderr, "[OPCOES] botoes: %s\n", ok ? g_port_botoes : "arquivo invalido, ignorado");
+        return ok ? c : 0;
+    }();
+    if (!q || !n || pos < 0 || fd < 0 || fd >= FS_MAX || !strstr(g_fd_path[fd], "resource.cpk")) return;
+    for (uint32_t i = 0; i < q; i++) {
+        BotLugar l;
+        memcpy(&l, d.data() + 8 + i * sizeof l, sizeof l);
+        const int64_t f = (int64_t)l.pos, a = pos > f ? pos : f, b = pos + (int64_t)n < f + l.tam ? pos + (int64_t)n : f + l.tam;
+        if (a < b) memcpy(vm_base + buf + (a - pos), d.data() + l.ini + (a - f), (size_t)(b - a));
+    }
+}
+static void fs_titulo(int fd, int64_t pos, uint32_t buf, size_t n)
+{
+    fs_botoes(fd, pos, buf, n);   /* [75x14] mesmas leituras */
+    static const int64_t FAIXA[2] = { 3228924416LL, 3748131328LL };   /* PT, ES */
+    if (!n || pos < 0 || fd < 0 || fd >= FS_MAX || pos + (int64_t)n <= FAIXA[0] || pos >= FAIXA[1] + 65536) return;
+    const uint8_t* d = strstr(g_fd_path[fd], "resource.cpk") ? titulo_liberar() : nullptr;
+    if (!d) return;
+    for (int64_t f : FAIXA) {
+        const int64_t a = pos > f ? pos : f, b = pos + (int64_t)n < f + 65536 ? pos + (int64_t)n : f + 65536;
+        if (a < b) memcpy(vm_base + buf + (a - pos), d + (a - f), (size_t)(b - a));
+    }
 }
 
 /* FSRING (dia 75u2, congelamento da cutscene do trono): anel das ultimas
@@ -725,6 +803,7 @@ static void cellFsRead(ppu_context* ctx)
     vm_note_write(buf, (size_t)nbytes);   /* kernel write into guest memory */
     size_t n = fread(vm_base + buf, 1, (size_t)nbytes, f);   /* raw bytes, no swap */
     vm_note_write_check(n < (size_t)nbytes && ferror(f) && errno == EFAULT, "cellFsRead");
+    fs_titulo(fd, FS_TELL64(f) - (int64_t)n, buf, n);   /* [75x12] */
     /* PS3_FSLOG_EOF=<fd>,<bytes>: report end-of-file past <bytes> on one descriptor.
      * The intro cinematic is 28 seconds and this port renders it at a few frames
      * a second, so it cannot be watched to its end -- truncating the stream makes
@@ -1354,6 +1433,7 @@ static void fs_aio_submit(ppu_context* ctx, bool write)
             n = write ? fwrite(vm_base + buf, 1, (size_t)size, f)
                       : fread(vm_base + buf, 1, (size_t)size, f);
             if (!write) vm_note_write_check(n < (size_t)size && ferror(f) && errno == EFAULT, "cellFs aio read");
+            if (!write) fs_titulo(fd, (int64_t)offset, buf, n);   /* [75x12] */
         }
         if (write) fflush(f);
         if (pos >= 0) HOST_FSEEK64(f, pos);
@@ -1413,6 +1493,7 @@ static void fs_io_with_offset(ppu_context* ctx, int write)
     if (HOST_FSEEK64(f, offset) == 0)
         n = write ? fwrite(vm_base + buf, 1, (size_t)size, f)
                   : fread(vm_base + buf, 1, (size_t)size, f);
+    if (!write) fs_titulo(fd, (int64_t)offset, buf, n);   /* [75x12] */
     if (pos >= 0) HOST_FSEEK64(f, pos);
     HOST_UNLOCKFILE(f);
     if (!write) fs_log_pos(fd, 0, (int64_t)offset, size, n);

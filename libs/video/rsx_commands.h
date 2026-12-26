@@ -263,6 +263,7 @@ typedef struct rsx_vertex_attrib {
 typedef struct rsx_state {
     /* Render targets */
     u32 surface_format;
+    u32 shader_packer;   /* DIA 75y1: 0x1FEC, != 0 = saida linear->sRGB */
     u32 surface_color_offset[RSX_MAX_RENDER_TARGETS];
     u32 surface_color_pitch[RSX_MAX_RENDER_TARGETS];
     u32 surface_zeta_offset;

@@ -222,6 +222,8 @@ static void fc_fase(const char* nome, ULONGLONG t0)
  * em cellGcmSys.c) -- diz se a thread de present rodou durante a espera. */
 extern "C" volatile long long g_fc_iter;   /* definida em libs/video/cellGcmSys.c */
 
+#include "port_opcoes.h"      /* [75x8] idioma e personagens; usa windows.h */
+
 static DWORD WINAPI frame_clock(LPVOID)
 {
     const char* title = getenv("PS3_TITLE");
@@ -498,6 +500,10 @@ int main(int argc, char** argv)
     derive_vfs_root(argv[1]);
     printf("[boot] VFS root: %s\n", ppu_vfs_root);
 
+#ifdef _WIN32
+    aplicar_pedidos_save();
+    port_botoes_ligar();     /* [75x14] */
+#endif
     ppu_recomp_register();   /* lifted function table -> address map */
     ps3_load_prx_modules();  /* this game's lifted system PRX, if it has any */
     ppu_hle_init();          /* firmware import NID -> HLE handlers */

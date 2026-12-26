@@ -12,11 +12,15 @@
 #include "../cellAvconfExt.c"
 
 #include <assert.h>
+#include <math.h>
 
 /* ppu_memory.h hooks the runtime supplies; inert here. */
 uint8_t* vm_base;
 int g_resv_store_active = 0;
 uint32_t g_ww_lo = 0, g_ww_hi = 0;
+int g_bgm_fix = 0;
+uint32_t g_bgm_lo = 0, g_bgm_hi = 0;
+uint32_t ps3_bgm_store32(uint32_t ea, uint32_t w, void* ra) { (void)ea; (void)ra; return w; }
 void ppu_resv_break_store(uint64_t ea) { (void)ea; }
 int  spu_coh_is_reserved(uint32_t addr) { (void)addr; return 0; }
 void spu_lockline_lock(void) {}
@@ -50,6 +54,7 @@ int main(void)
     assert(s_nid == 0xC7020F62u && s_fn);   /* cellVideoOutSetGamma */
 
     assert(cellAvconfExt_display_gamma() == 1.0f);
+    assert(cellAvconfExt_brilho_expoente() == 1.0f);   /* ainda sem ajuste do jogo */
     assert(set_gamma(1.1) == 0);
     assert(cellAvconfExt_display_gamma() == 1.1f);
     float back = 0.0f;
@@ -67,6 +72,16 @@ int main(void)
     assert(set_gamma(0.5) == (int32_t)0x8002b223);
     assert(cellAvconfExt_display_gamma() == 1.1f);
     assert(set_gamma(0.8) == 0 && cellAvconfExt_display_gamma() == 0.8f);
+    assert(cellAvconfExt_brilho_expoente() < 1.0f);     /* ponta direita da barra: clareia */
+    assert(set_gamma(1.12f) == 0 && cellAvconfExt_brilho_expoente() == 1.0f);
+    assert(set_gamma(1.2) == 0 && cellAvconfExt_brilho_expoente() > 1.0f);
+    /* a barra guarda 100 (esquerda) a 0 (direita) e manda v / 100 * 0,4 + 0,8: cada passo a' direita clareia o cinza */
+    float antes = 0.0f;
+    for (int v = 100; v >= 0; v--) {
+        assert(set_gamma(v / 100.0f * 0.4f + 0.8f) == 0);
+        const float cinza = powf(0.5f, cellAvconfExt_brilho_expoente());
+        assert(cinza > antes); antes = cinza;
+    }
     puts("test_avconf_gamma: OK");
     return 0;
 }

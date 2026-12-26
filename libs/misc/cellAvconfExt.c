@@ -27,6 +27,7 @@ extern u8* vm_base;
  * -----------------------------------------------------------------------*/
 
 static float s_gamma = 1.0f;
+static int   s_gamma_set = 0;   /* [75x13] o jogo ja ajustou o brilho */
 
 /* ---------------------------------------------------------------------------
  * API implementations
@@ -185,6 +186,7 @@ s32 cellVideoOutSetGamma(u32 videoOut, float gamma)
     printf("[cellAvconfExt] VideoOutSetGamma(%.2f)\n", gamma);
     if (gamma < 0.8f || gamma > 1.2f) return (s32)0x8002b223;   /* PARAMETER_OUT_OF_RANGE */
     s_gamma = gamma;
+    s_gamma_set = 1;
     return CELL_OK;
 }
 
@@ -211,6 +213,13 @@ float cellAvconfExt_display_gamma(void)
     static float env = -1.0f;
     if (env < 0.0f) { const char* e = getenv("PS3_DISPLAY_GAMMA"); env = e ? (float)atof(e) : 0.0f; }
     return env > 0.0f ? env : s_gamma;
+}
+
+/* [75x13] Expoente do brilho para o present: 1,12 e' o valor de fabrica do jogo (brilho 80) e nao muda a imagem.
+ * [75x15] A ponta direita da barra manda 0,80 (clareia) e a esquerda 1,20 (escurece), medido no log do jogo. 1,0 enquanto o jogo nao ajustar. */
+float cellAvconfExt_brilho_expoente(void)
+{
+    return s_gamma_set ? cellAvconfExt_display_gamma() / 1.12f : 1.0f;
 }
 
 /* cellAudioOutConfigure(audioOut, config, option, waitForEvent) -- set the
