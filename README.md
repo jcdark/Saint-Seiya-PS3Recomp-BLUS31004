@@ -19,33 +19,38 @@ The upstream README is preserved at [README_UPSTREAM.md](README_UPSTREAM.md).
 
 ## Progress (Dec 25–26, 2026)
 
+**The game is now playable** (owner's words): boots reach in-engine battles
+(Seiya × Mu, health bar and dialogue) cleanly, the cutscenes have proper
+video and audio, and the 3D render colors are correct.
+
 **Working:**
 
 - Full boot up to **gameplay**: title screen with music and video, navigable
-  menu, opening (OPENING.usm) and cutscenes (DEMO_XX.usm) with video and
-  audio, in-engine battles.
-- Video: custom D3D12 pipeline (RSX commands → D3D12), first-class flip,
-  texture cache, the "T-pose" fix, subtitles.
-- Throne Room freeze fixed (guest-memory page-guard).
-- Audio: background music, sound effects, movies with audio, and **narrator
-  voice in cutscenes** — the port had swapped the track gains (the voice
-  track received music-level gain 0.045 while the background received voice
-  gain 0.9). Streams are now classified by **set**: 6 simultaneous 48 kHz
-  streams = a cutscene, first slot = voice at 0.9 (build 75u11); cutscene
-  music plays at a fixed 0.30 gain without ducking (build 75u12). Both
-  changes were owner-approved by ear ("the narration is perfect now",
-  "the audio is good now").
+  menu, cutscenes with video and audio, in-engine battles.
+- **3D render colors correct** (owner-confirmed, build 75w1): the PSO cache
+  key ignored fragment-program constants (every draw received the first
+  draw's lighting), and shadow depth textures were discarded on bind (the
+  whole scene rendered inside shadow). Constants are now part of the draw
+  state and shadows use depth comparison.
+- Audio: background music, sound effects, movies with audio, **narrator
+  voice in cutscenes** (stream-set classification, build 75u11) and cutscene
+  music at fixed 0.30 gain (build 75u12) — both owner-approved by ear.
+- Stability: the crash at fight start / ~3-min aborts had a single root
+  cause — the silent "audio shunt" client was writing 256 B per block over
+  a guest vtable table. It was removed (build 75w1); boot 336 ran 240 s
+  clean to the battle.
+- Stalls: the disk shader bytecode cache is validated (longest scene stall
+  went from 3.25 s to 0.33 s between boots 333 → 335).
 
 **Pending (in the project owner's priority order):**
 
-- Standardize the music/voice balance outside cutscenes (fixed 0.30 music)
-  — currently in no-rebuild testing.
-- Sound starting ~4 s before the matching scene (multi-second frame stalls):
-  root cause found (vertex-shader `D3DCompile` on the FIFO thread, no disk
-  cache in this backend); a disk shader cache is written and compiled in,
-  validation runs pending.
-- **3D render colors** (effect overexposure in gameplay; cutscenes are
-  correct) — next front.
+- Owner test of build **75w2** (compiled, not yet played): fixes mesh holes
+  (long triangle strips losing a quad at each 256-vertex batch seam) and
+  looped-ambience noise (waterfall/wind cues promoted to voice; now on a
+  low fixed gain, `PS3_AMB_GAIN`, needs ear calibration).
+- Residual ~1–1.7 s of sound ahead of the scene (not shader-related anymore;
+  cause open).
+- Gallery (Galeria) re-test after the recent fixes.
 - Fine tuning (smoothing, transitions, performance/FPS) — **last**, by
   project directive.
 
@@ -67,12 +72,14 @@ internal reports (not included in this repository).
 | Freeze in the Throne Room (House of Aries) | Fixed | Guest-memory page-guard (`D75P`/`D75R`). |
 | Characters in T-pose instead of the loading animation | Fixed | RSX/D3D12 backend fix. |
 | Cutscenes without subtitles | Fixed | Owner-confirmed. |
+| 3D render colors broken in gameplay (wrong lighting, everything shadowed) | Fixed (75w1) | Two causes: the PSO cache key ignored fragment-program constants (first draw's lighting applied to all draws), and shadow depth textures were discarded on bind. Constants are per-draw now; shadows use depth comparison. **Owner-confirmed correct.** |
+| Crash at fight start / abort ~3 min into manual play (`dtor-not-toc`) | Fixed (75w1) | Root cause: the silent audio "shunt" client wrote 256 B per mix block over a guest vtable table (pure-virtual abort). Shunt removed. Boot 336 ran clean to the Seiya × Mu battle. |
+| Multi-second stalls (sound ~4 s ahead of the scene) | Mostly fixed | Shader-compile stalls eliminated by the disk shader cache (longest stall 3.25 s → 0.33 s, boots 333→335). Residual ~1–1.7 s of sound ahead; cause open. |
+| Mesh holes (floor/characters) — long strips losing a quad per seam | Fix built (75w2) | Strip batches of ≤256 vertices were rebuilt from scratch; `strip_join` seams consecutive batches. Awaiting owner test. |
+| Loud looped ambience (waterfall/wind) over cutscene audio | Fix built (75w2) | Looped ambience was promoted to voice gain 0.9; 20000/22050 Hz slots now use a low fixed gain (`PS3_AMB_GAIN`, 0.03). Awaiting owner test/calibration. |
 | Music/voice balance outside cutscenes | In testing | Candidate: fixed 0.30 music; no-rebuild test launcher, owner's ear pending. |
-| Sound starts ~4 s before the matching scene (stalls of up to ~3.4 s) | Fix written | Cause: vertex-shader `D3DCompile` on the FIFO thread (~0.5–0.9 s each), no disk cache in this backend. Disk shader bytecode cache in the tree (`[SHCACHE]`); validation runs pending. |
 | Gallery (Galeria) images/subscreens missing | Open | Reported Dec 25; not re-tested after the recent fixes. |
-| 3D render colors broken in gameplay (overexposed effects) | Open | Next front, by owner's order. Cutscenes render correctly. |
 | Low FPS in heavy scenes (~19–30 fps) | Open | Scheduled last: fine tuning, by owner's directive. |
-| Crash during manual play (~3 min in, `dtor-not-toc` abort) | Open | Known instability, not yet investigated. |
 
 ---
 
