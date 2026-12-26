@@ -1,134 +1,137 @@
 # Saint Seiya PS3Recomp BLUS31004
 
-Port **pessoal e em desenvolvimento** de *Os Cavaleiros do Zodíaco: Batalha do
-Santuário* (*Saint Seiya: Sanctuary Battle*, BLUS31004, PS3) para Windows, por
-**recompilação estática** — o código PowerPC do jogo é traduzido para C/C++ de
-uma vez, antes de rodar, e compilado nativamente. **Não é emulador.**
+A **personal, in-development PC port** of *Saint Seiya: Sanctuary Battle*
+(Os Cavaleiros do Zodíaco: Batalha do Santuário, BLUS31004, PS3) to Windows,
+using **static recompilation** — the game's PowerPC code is translated to
+C/C++ ahead of time and compiled natively. **This is not an emulator.**
 
-O motor do port é o [ps3recomp](https://github.com/sp00nznet/ps3recomp) (MIT,
-de sp00nznet / Ned Heller): runtime, stubs HLE de `cellAudio`/`cellGcm`/`cellFont`/
-SPURS e o lifter PPU→C. Este repositório contém as **modificações e consertos
-feitos no runtime** para este jogo específico (75+ dias de trabalho). O README
-original do upstream está preservado em [README_UPSTREAM.md](README_UPSTREAM.md).
+The engine behind this port is
+[ps3recomp](https://github.com/sp00nznet/ps3recomp) (MIT, by sp00nznet /
+Ned Heller): runtime libraries, HLE stubs for `cellAudio`/`cellGcm`/`cellFont`/
+SPURS, and the PPU→C lifter. This repository contains the **runtime
+modifications and fixes made for this specific game** (75+ days of work).
+The upstream README is preserved at [README_UPSTREAM.md](README_UPSTREAM.md).
 
-> **Este repositório NÃO contém nenhum conteúdo do jogo.** Você precisa do seu
-> próprio disco de BLUS31004. Veja [Como compilar](#como-compilar).
-
----
-
-## Progresso (25/12/2026)
-
-**Já funciona:**
-
-- Boot completo até o **gameplay**: tela de título com música e vídeo, menu
-  navegável, abertura (OPENING.usm) e cutscenes (DEMO_XX.usm) com vídeo e
-  áudio, batalha em engine.
-- Vídeo: pipeline D3D12 próprio (comandos RSX → D3D12), flip de primeira
-  classe, cache de texturas, correção da pose "T" dos personagens, legendas.
-- Congelamento no Salão do Trono resolvido (page-guard da memória de_guest).
-- Áudio: música de fundo (título/menu/gameplay), efeitos, filmes com áudio e
-  voz na maior parte das cenas. O conserto fica num fix no PUT do mixer do
-  CRI Atom (o jogo escreve ganho 0 em quase todo slot no port; o runtime
-  recalibra por tipo de som) + AGC com hang/teto + duck com rampa.
-
-**Pendente (ordem do dono do projeto):**
-
-- Voz do **narrador na cena de narração** (cutscene inicial): diagnóstico
-  provou que o PCM chega contínuo ao mixer do CRI e não passa — o "portão"
-  está no cálculo de ganho a montante ou no código SPU do mixer. Investigação
-  em andamento (builds 75u8+; rastro por execução no log).
-- **Cores das renderizações 3D** (superexposição de efeitos no gameplay;
-  cutscenes corretas) — próxima frente.
-- Ajustes finos (suavização, transições, desempenho/FPS) — **no final**,
-  por diretriz do projeto.
-
-O progresso dia a dia, com medidas e logs, é descrito nos relatórios internos
-do projeto (`dia75_estado.md` e antecessores, não incluídos no repo).
+> **This repository contains NO game content.** You need your own copy of the
+> BLUS31004 disc. See [Building](#building).
 
 ---
 
-## Como compilar
+## Progress (Dec 25, 2026)
 
-Pré-requisitos (é assim que este port é construído, em Windows):
+**Working:**
 
-- **Visual Studio Build Tools** (C/C++ x64; o projeto usa `vcvarsall.bat x64`)
-  com **ninja** (vem no pacote do VS).
-- **Python 3** (o lifter é Python).
-- **RPCS3** (só uma vez, para decifrar o `EBOOT.BIN`).
+- Full boot up to **gameplay**: title screen with music and video, navigable
+  menu, opening (OPENING.usm) and cutscenes (DEMO_XX.usm) with video and
+  audio, in-engine battles.
+- Video: custom D3D12 pipeline (RSX commands → D3D12), first-class flip,
+  texture cache, the "T-pose" fix, subtitles.
+- Throne Room freeze fixed (guest-memory page-guard).
+- Audio: background music (title/menu/gameplay), sound effects, movies with
+  audio, and voice in most scenes. The fix lives in a hook on the CRI Atom
+  mixer PUT (the game writes gain 0 to almost every slot when ported; the
+  runtime recalibrates per sound type) plus an AGC with hang/ceiling and a
+  ramped duck.
 
-Passos:
+**Pending (in the project owner's priority order):**
 
-1. **Obtenha o seu dump do jogo** (BLUS31004). Nada derivado do disco é
-   distribuído aqui — nem o ELF decifrado, nem o lift gerado.
+- **Narrator voice in the narration cutscene** (opening): diagnostics proved
+  the PCM arrives at the CRI mixer continuously but does not come out — the
+  "gate" is either the upstream gain calculation or the mixer SPU code.
+  Investigation in progress (builds 75u8+; per-execution mixer traces).
+- **3D render colors** (effect overexposure in gameplay; cutscenes are
+  correct) — next front.
+- Fine tuning (smoothing, transitions, performance/FPS) — **last**, by
+  project directive.
 
-2. **Decifre o executável do jogo** para ELF (o `EBOOT.BIN` é encriptado).
-   Rota headless conhecida, usando o CLI do RPCS3:
+The day-by-day progress, with measurements and logs, lives in the project's
+internal reports (not included in this repository).
+
+---
+
+## Building
+
+Prerequisites (this is how this port is actually built, on Windows):
+
+- **Visual Studio Build Tools** (x64 C/C++; the project uses
+  `vcvarsall.bat x64`) including **ninja**.
+- **Python 3** (the lifter is Python).
+- **RPCS3** (used once, to decrypt `EBOOT.BIN`).
+
+Steps:
+
+1. **Get your own game dump** (BLUS31004). Nothing derived from the disc is
+   distributed here — not the decrypted ELF, not the generated lift.
+
+2. **Decrypt the game executable** to ELF (`EBOOT.BIN` is encrypted).
+   Known headless route, via the RPCS3 CLI:
 
    ```
    rpcs3.exe --decrypt EBOOT.BIN
    ```
 
-   Resultado esperado: `EBOOT.elf`, ELF64 PPC64 big-endian, ~21 MB.
+   Expected result: `EBOOT.elf`, a valid ~21 MB big-endian PPC64 ELF64.
 
-3. **Gere o lift** (tradução PPU → C). O output vai para uma pasta própria
-   (neste projeto: `Port/lift`, fora do controle de versão — é derivado do
-   binário do jogo):
+3. **Generate the lift** (PPU → C translation). The output goes to its own
+   folder (in this project: `Port/lift`, kept out of version control — it is
+   derived from the game binary):
 
    ```
    python tools/ppu_lifter.py --hle-stubs <stubs> EBOOT.elf -o ..\lift
    ```
 
-   Veja `tools/ppu_lifter.py --help` para as opções (`--functions`, `--names`,
-   `--hle-stubs`, `--insn-patches` etc.) e a seção de build do
-   `game/CMakeLists.txt`, que espera `RECOMP_DIR` com o `ppu_recomp.h` e os
-   fontes liftados.
+   See `tools/ppu_lifter.py --help` for the options (`--functions`,
+   `--names`, `--hle-stubs`, `--insn-patches`, etc.) and the build section of
+   `game/CMakeLists.txt`, which expects `RECOMP_DIR` to hold `ppu_recomp.h`
+   and the lifted sources.
 
-4. **Configure e compile** (generator Ninja, build Release):
+4. **Configure and build** (Ninja generator, Release build):
 
    ```
-   cmake -B game/build_opt -G Ninja -DCMAKE_BUILD_TYPE=Release -DRECOMP_DIR=<caminho do lift>
+   cmake -B game/build_opt -G Ninja -DCMAKE_BUILD_TYPE=Release -DRECOMP_DIR=<path to lift>
    set LINK=/STACK:0x10000000
    ninja -C game/build_opt
    ```
 
-   **Importante:** a variável `LINK=/STACK:0x10000000` (pilha de 256 MB para a
-   thread principal) não é opcional neste port — o código liftado deste jogo
-   usa pilha pesada e o exe trava sem isso.
+   **Important:** `LINK=/STACK:0x10000000` (a 256 MB main-thread stack) is
+   **not optional** in this port — this game's lifted code is stack-heavy and
+   the exe crashes without it.
 
 ---
 
-## Como rodar
+## Running
 
 ```
-set PS3_VFS_ROOT=<pasta do jogo que contém PS3_GAME>
+set PS3_VFS_ROOT=<folder that contains PS3_GAME>
 game\build_opt\SaintSeiyaRecomp.exe EBOOT.elf
 ```
 
-- `PS3_VFS_ROOT` aponta para a pasta que contém `PS3_GAME` (com `USRDIR`,
-  `PARAM.SFO` etc.).
-- Os consertos de áudio estão **ligados por padrão no exe** (`PS3_AUDIO_SHUNT`,
-  `PS3_BGM_FIX`); as variáveis existem para diagnóstico/desligar.
-- Controles no teclado (leitor de pad sintético): setas = d-pad, `Z`/`X`/`A`/`S`
-  = ✕/○/□/△, `Q`/`W` = L1/R1, `1`/`2` = L2/R2, `Enter` = START, `Tab` = SELECT.
+- `PS3_VFS_ROOT` points to the folder containing `PS3_GAME` (with `USRDIR`,
+  `PARAM.SFO`, etc.).
+- The audio fixes are **enabled by default in the exe** (`PS3_AUDIO_SHUNT`,
+  `PS3_BGM_FIX`); the variables remain for diagnostics/disabling.
+- Keyboard controls (synthetic pad reader): arrows = d-pad, `Z`/`X`/`A`/`S` =
+  ✕/○/□/△, `Q`/`W` = L1/R1, `1`/`2` = L2/R2, `Enter` = START, `Tab` = SELECT.
 
 ---
 
-## Estrutura relevante
+## Layout
 
-| Caminho | O que é |
+| Path | What it is |
 |---|---|
-| `game/` | Programa principal + build (CMake/Ninja, `build_opt/`) |
-| `libs/` | Stubs HLE: `audio/cellAudio.c` (AGC, mix), `video/cellGcmSys.c`, `video/rsx_d3d12_backend.c`, `font/cellFont.c` |
-| `runtime/ppu/` | Runtime do guest: memória (`ppu_memory.h`), loader/ganhos de áudio (`ppu_loader.cpp`), syscalls |
-| `runtime/spu/` | Jobs SPU do CRI Atom: DMA e sondas (`spu_dma.h`), `spurs_job.c` |
-| `tools/` | `ppu_lifter.py` e utilitários de análise |
-| `lift/` (não versionado) | Output do lifter (derivado do binário do jogo) |
+| `game/` | Main program + build (CMake/Ninja, `build_opt/`) |
+| `libs/` | HLE stubs: `audio/cellAudio.c` (AGC, mixing), `video/cellGcmSys.c`, `video/rsx_d3d12_backend.c`, `font/cellFont.c` |
+| `runtime/ppu/` | Guest runtime: memory (`ppu_memory.h`), loader/audio gains (`ppu_loader.cpp`), syscalls |
+| `runtime/spu/` | CRI Atom SPU jobs: DMA and traces (`spu_dma.h`), `spurs_job.c` |
+| `tools/` | `ppu_lifter.py` and analysis utilities |
+| `lift/` (not tracked) | Lifter output (derived from the game binary) |
 
-## Licença e créditos
+## License and credits
 
 - Base: [ps3recomp](https://github.com/sp00nznet/ps3recomp) — MIT © Ned Heller /
-  sp00nznet (veja [LICENSE](LICENSE) e [README_UPSTREAM.md](README_UPSTREAM.md)).
-  As modificações deste repositório seguem a mesma licença.
-- *Saint Seiya: Sanctuary Battle* é © Bandai Namco. Este projeto não distribui
-  nenhum asset do jogo e existe como trabalho técnico pessoal; para jogar,
-  você precisa do seu próprio disco.
+  sp00nznet (see [LICENSE](LICENSE) and
+  [README_UPSTREAM.md](README_UPSTREAM.md)). This repository's modifications
+  follow the same license.
+- *Saint Seiya: Sanctuary Battle* is © Bandai Namco. This project distributes
+  no game assets and exists as a personal technical work; to play it, you
+  need your own copy of the game.
