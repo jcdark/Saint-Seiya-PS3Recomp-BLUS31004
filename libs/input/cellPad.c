@@ -434,6 +434,8 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
 #define PAD_EMPTY_RECHECK_MS 1000
 static unsigned long long s_pad_empty_until[PAD_MAX_HOST_PORTS];
 
+#include "pad_switch_pro.h"
+
 static void pad_poll_xinput(void)
 {
     const unsigned long long now = pad_now_ms();
@@ -504,12 +506,45 @@ static void pad_poll_xinput(void)
         s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
         s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
     }
+
+    /* [75x26] Switch Pro fora do XInput: primeira porta livre */
+    int xi = 0, tem_xi = 0;
+    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) if (s_host_state[i].connected) { tem_xi = 1; xi |= s_host_state[i].buttons != 0; }
+    const u64 pro = (u64)InterlockedCompareExchange64(&s_pro, 0, 0);
+    if (pad_pro_aceita(pro, xi, tem_xi, now))
+        for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
+            PadHostState* hs = &s_host_state[i];
+            if (hs->connected) continue;
+            const u16 b = (u16)pro;
+            pad_host_release(hs);
+            hs->connected = 1; hs->buttons = b;
+            hs->analog_lx = (u8)(pro >> 16); hs->analog_ly = (u8)(pro >> 24);
+            hs->analog_rx = (u8)(pro >> 32); hs->analog_ry = (u8)(pro >> 40);
+            hs->trigger_l2 = (b & CELL_PAD_CTRL_L2) ? 255 : 0; hs->trigger_r2 = (b & CELL_PAD_CTRL_R2) ? 255 : 0;
+            hs->press_up = (b & CELL_PAD_CTRL_UP) ? 255 : 0; hs->press_down = (b & CELL_PAD_CTRL_DOWN) ? 255 : 0;
+            hs->press_left = (b & CELL_PAD_CTRL_LEFT) ? 255 : 0; hs->press_right = (b & CELL_PAD_CTRL_RIGHT) ? 255 : 0;
+            hs->press_triangle = (b & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0; hs->press_circle = (b & CELL_PAD_CTRL_CIRCLE) ? 255 : 0;
+            hs->press_cross = (b & CELL_PAD_CTRL_CROSS) ? 255 : 0; hs->press_square = (b & CELL_PAD_CTRL_SQUARE) ? 255 : 0;
+            hs->press_l1 = (b & CELL_PAD_CTRL_L1) ? 255 : 0; hs->press_r1 = (b & CELL_PAD_CTRL_R1) ? 255 : 0;
+            break;
+        }
+
+    /* [75x25] uma linha no log quando um controle liga ou desliga */
+    static int ligado[PAD_MAX_HOST_PORTS];
+    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
+        const int agora = s_host_state[i].connected != 0;
+        if (agora == ligado[i]) continue;
+        ligado[i] = agora;
+        fprintf(stderr, "[cellPad] controle %d %s\n", i + 1, agora ? "ligado" : "desligado");
+    }
 }
 
 static void pad_init_backend(void)
 {
     /* XInput needs no explicit init, only the run-time load of the DLL */
     pad_xinput_load();
+    static int pro_ligado;                                  /* [75x26] uma vez so', mesmo com cellPadInit de novo */
+    if (!pro_ligado) { pro_ligado = 1; HANDLE t = CreateThread(NULL, 0, pad_pro_linha, NULL, 0, NULL); if (t) CloseHandle(t); }
 }
 
 static void pad_shutdown_backend(void)

@@ -535,6 +535,13 @@ s32 sceNpTrophyUnlockTrophy(SceNpTrophyContext context,
     if (s_contexts[context].unlocked[trophyId])
         return SCE_NP_TROPHY_ERROR_ALREADY_UNLOCKED;
 
+    extern int ps3_gravacao_suspensa;   /* [75x19] cellSaveData.c */
+    if (ps3_gravacao_suspensa) {
+        printf("[sceNpTrophy] Versus ativo: trofeu %d nao gravado\n", trophyId);
+        if (platinumId) vm_write32((u32)(uintptr_t)platinumId, (u32)SCE_NP_TROPHY_INVALID_TROPHY_ID);
+        return CELL_OK;
+    }
+
     /* Unlock the trophy */
     s_contexts[context].unlocked[trophyId] = 1;
     s_contexts[context].unlock_time[trophyId] = (u64)time(NULL);

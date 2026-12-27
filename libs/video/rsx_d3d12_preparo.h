@@ -19,9 +19,12 @@ static u8* prep_abrir(const char* nome, u32* tam)
 {
     extern int stbi_zlib_decode_noheader_buffer(char*, int, const char*, int);
     const char* raiz = getenv("PS3_VFS_ROOT");
+    extern char g_port_visual[512];             /* [75x22] o visual em uso pode trazer os seus (mesma regra de host_path) */
     char path[1200];
-    if (!raiz || snprintf(path, sizeof path, "%s/PS3_GAME/USRDIR/archive/adam_shader/%s", raiz, nome) >= (int)sizeof path) return NULL;
-    FILE* f = fopen(path, "rb");
+    FILE* f = NULL;
+    if (g_port_visual[0] && snprintf(path, sizeof path, "%s/archive/adam_shader/%s", g_port_visual, nome) < (int)sizeof path) f = fopen(path, "rb");
+    if (!f && (!raiz || snprintf(path, sizeof path, "%s/PS3_GAME/USRDIR/archive/adam_shader/%s", raiz, nome) >= (int)sizeof path)) return NULL;
+    if (!f) f = fopen(path, "rb");
     if (!f) return NULL;
     u8 *z = NULL, *b = NULL;
     fseek(f, 0, SEEK_END); const long n = ftell(f); fseek(f, 0, SEEK_SET);

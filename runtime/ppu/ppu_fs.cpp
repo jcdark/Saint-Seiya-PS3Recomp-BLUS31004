@@ -151,16 +151,33 @@ extern "C" void ps3_vfs_ps3game_fallback(char* path, size_t cap);
  * prefixes are stripped; the rest is appended to the root. */
 /* [75x11] Pasta da dublagem pt-BR; vazia = desligada (port_ptbr_ligar, port_opcoes.h). */
 extern "C" { char g_port_ptbr[512] = ""; }
+/* [75x22] Pasta do patch_data.cpk em uso e pasta do visual (port_ptbr_ligar e port_visual_ligar); vazias = jogo original. */
+extern "C" { char g_port_pac[512] = "", g_port_visual[512] = ""; }
 static void host_path(char* out, size_t cap, const char* guest)
 {
-    if (g_port_ptbr[0] && guest) {
-        static const char pac[] = "/dev_hdd0/port_ptbr", film[] = "resource/movie/";
-        const char* m = strstr(guest, film);
+    if (g_port_pac[0] && guest) {
+        static const char pac[] = "/dev_hdd0/port_ptbr";
         if (strncmp(guest, pac, sizeof pac - 1) == 0) {
-            snprintf(out, cap, "%s%s", g_port_ptbr, guest + sizeof pac - 1);
+            snprintf(out, cap, "%s%s", g_port_pac, guest + sizeof pac - 1);
             for (char* p = out; *p; p++) if (*p == '\\') *p = '/';
             return;
         }
+    }
+    if (g_port_visual[0] && guest) {                 /* efeitos de desenho do visual: so' os .emz que a pasta dele tiver */
+        static const char dir[] = "/archive/adam_shader/";
+        char g[512];
+        struct stat st;
+        snprintf(g, sizeof g, "%s", guest);
+        for (char* p = g; *p; p++) if (*p == '\\') *p = '/';
+        const char* a = strstr(g, dir);
+        if (a && strstr(a, ".emz")) {
+            snprintf(out, cap, "%s%s", g_port_visual, a);
+            if (stat(out, &st) == 0) return;
+        }
+    }
+    if (g_port_ptbr[0] && guest) {
+        static const char film[] = "resource/movie/";
+        const char* m = strstr(guest, film);
         if (m && strstr(m, ".usm")) {
             struct stat st;
             snprintf(out, cap, "%s/%s", g_port_ptbr, m);
@@ -441,23 +458,29 @@ static void fs_log_pos(int fd, int write, int64_t offset, uint64_t size, size_t 
 }
 
 /* [75x15] Titulo "Liberar Conteudo" (1024x64, DXT5, 65536 bytes) por cima da faixa "INSTALAR DADOS" do MENU_TITLE.emb,
- * em PT e ES, so' na memoria. [75x16] ES usa titulo_liberar_tudo_ES e, sem ele, o do PT. shortcut: posicoes fixas do resource.cpk do BLUS31004; outra versao pede novas. */
-static const uint8_t* titulo_liberar(int es)
+ * em PT e ES, so' na memoria. [75x17] i = 2: Player VS Player, 8 faixas abaixo. [75x16] ES usa titulo_liberar_tudo_ES e, sem ele, o do PT. shortcut: posicoes fixas do resource.cpk do BLUS31004; outra versao pede novas. */
+static const uint8_t* titulo_novo(int i)     /* 0 Liberar PT, 1 Liberar ES, 2 Player VS Player, [75x28] 3 Opcoes de Jogo PT, 4 ES */
 {
-    static uint8_t d[2][65536];
+    static uint8_t d[5][65536];
     static const auto le = [](int i) {
-        FILE* a = fopen(i ? "../../../../arte/titulos_novos/titulo_liberar_tudo_ES.dxt5" : "../../../../arte/titulos_novos/titulo_liberar_tudo.dxt5", "rb");
+        static const char* const NOME[5] = { "liberar_tudo", "liberar_tudo_ES", "player_vs_player", "opcoes_jogo", "opcoes_jogo_ES" };
+        char c[96];
+        snprintf(c, sizeof c, "../../../../arte/titulo_idioma/titulo_%s.dxt5", NOME[i]);
+        FILE* a = fopen(c, "rb");
         if (!a) return false;
         const bool cheio = fread(d[i], 1, sizeof d[i], a) == sizeof d[i];
         fclose(a);
-        fprintf(stderr, "[OPCOES] titulo Liberar %s: %s\n", i ? "ES" : "PT", cheio ? "arte propria" : "arquivo incompleto, ignorado");
+        fprintf(stderr, "[OPCOES] titulo %s: %s\n", NOME[i], cheio ? "arte propria" : "arquivo incompleto, ignorado");
         return cheio;
     };
-    static const bool ok[2] = { le(0), le(1) };
-    return es && ok[1] ? d[1] : ok[0] ? d[0] : nullptr;
+    static const bool ok[5] = { le(0), le(1), le(2), le(3), le(4) };
+    if ((i == 1 || i == 4) && !ok[i]) i--;
+    return ok[i] ? d[i] : nullptr;
 }
-/* 3 = espanhol, 4 = portugues; as folhas dos outros idiomas ficam como sao. */
-extern "C" int port_titulo_liberar(int idioma) { return (idioma == 3 || idioma == 4) && titulo_liberar(idioma == 3); }
+/* 3 = espanhol; ingles, frances e italiano usam a folha do portugues. */
+extern "C" int port_titulo_liberar(int idioma) { return titulo_novo(idioma == 3) != nullptr; }
+extern "C" int port_titulo_jogo(int idioma) { return titulo_novo(3 + (idioma == 3)) != nullptr; }
+extern "C" int port_titulo_pvp(void) { return titulo_novo(2) != nullptr; }
 /* [75x14] Icones de botao de outro controle por cima das folhas do resource.cpk, so' na memoria.
  * Caminho posto por port_botoes_ligar (port_opcoes.h); vazio = desenho do PS3. Formato: ferramentas/botoes_empacotar.py. */
 extern "C" { char g_port_botoes[512] = ""; }
@@ -493,12 +516,15 @@ static void fs_botoes(int fd, int64_t pos, uint32_t buf, size_t n)
 static void fs_titulo(int fd, int64_t pos, uint32_t buf, size_t n)
 {
     fs_botoes(fd, pos, buf, n);   /* [75x14] mesmas leituras */
-    static const int64_t FAIXA[2] = { 3228924416LL, 3748131328LL };   /* PT, ES */
-    if (!n || pos < 0 || fd < 0 || fd >= FS_MAX || pos + (int64_t)n <= FAIXA[0] || pos >= FAIXA[1] + 65536) return;
+    /* em ordem de posicao: PT e depois ES. [75x28] Opcoes de Jogo fica na faixa 1, do modo sobrevivencia, que o jogo nao tem */
+    static const struct { int64_t pos; int i; } FAIXA[6] = { { 3227941248LL, 3 }, { 3228924416LL, 0 }, { 3228924416LL + 8 * 65536, 2 },
+                                                             { 3747148160LL, 4 }, { 3748131328LL, 1 }, { 3748131328LL + 8 * 65536, 2 } };
+    if (!n || pos < 0 || fd < 0 || fd >= FS_MAX || pos + (int64_t)n <= FAIXA[0].pos || pos >= FAIXA[5].pos + 65536) return;
     if (!strstr(g_fd_path[fd], "resource.cpk")) return;
-    for (int64_t f : FAIXA) {
-        const uint8_t* d = titulo_liberar(f == FAIXA[1]);
+    for (const auto& x : FAIXA) {
+        const uint8_t* d = titulo_novo(x.i);
         if (!d) continue;
+        const int64_t f = x.pos;
         const int64_t a = pos > f ? pos : f, b = pos + (int64_t)n < f + 65536 ? pos + (int64_t)n : f + 65536;
         if (a < b) memcpy(vm_base + buf + (a - pos), d + (a - f), (size_t)(b - a));
     }

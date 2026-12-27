@@ -237,24 +237,140 @@ extern "C" void port_idioma_salvar(int idioma)
 #endif
 }
 
-/* [75x11] Chamada uma vez no boot (func_00020300). 1 = audio=1 e o pacote da dublagem existe.
- * PS3_PTBR_DIR troca a pasta; o padrao e' relativo a game/build_opt. */
+/* [75x27] Visual dos personagens: 0 Batalha, 1 Bravos, 2 Alma. So' modelo, textura e efeitos de desenho. Um pacote so' traz os
+ * modelos novos com nome proprio (SEY_00b = Bravos, SEY_00a = Alma), ao lado dos originais. Pasta na raiz do projeto;
+ * PS3_FORMAS_DIR troca. A opcao Visual e' o padrao; a escolha em "Mudar Forma" vence ate' voltar ao menu principal. */
+extern "C" char g_port_visual[512];     /* pasta com os efeitos de desenho dos modelos novos, "" = os do jogo (ppu_fs.cpp) */
+extern "C" char g_port_pac[512];        /* pasta do patch_data.cpk em uso */
 extern "C" char g_port_ptbr[512];
 extern "C" int port_audio_ler(void);
-extern "C" int port_ptbr_ligar(void)
+#include <string>
+#include <vector>
+static int s_visual;
+static std::string s_formas;            /* indice do pacote em uso (tabela TOC, com os nomes); vazio = sem modelos novos */
+static bool pac_ler(const char* dir, std::string* toc)
 {
-    if (!port_audio_ler()) return 0;
-    const char* dir = getenv("PS3_PTBR_DIR");
-    if (!dir || !*dir) dir = "../../../../dublagem/ptbr";
-    char p[600], m[4] = "";
+    char p[600];
+    unsigned char h[16] = { 0 };
     snprintf(p, sizeof p, "%s/patch_data.cpk", dir);
     FILE* f = fopen(p, "rb");
-    const bool ok = f && fread(m, 1, 4, f) == 4 && !memcmp(m, "CPK ", 4);
-    if (f) fclose(f);
-    if (ok) snprintf(g_port_ptbr, sizeof g_port_ptbr, "%s", dir);
-    fprintf(stderr, "[OPCOES] audio pt-BR: %s%s\n", p, ok ? "" : " ausente ou invalido; segue em japones");
+    if (!f) return false;
+    const bool ok = fread(h, 1, 4, f) == 4 && !memcmp(h, "CPK ", 4);
+    /* shortcut: TOC sempre em 0x800, como nos pacotes que montamos; em outro lugar o pacote vale, mas sem formas */
+    if (ok && toc && !fseek(f, 0x800, SEEK_SET) && fread(h, 1, 16, f) == 16 && !memcmp(h, "TOC ", 4)) {
+        const unsigned n = h[8] | h[9] << 8 | h[10] << 16 | (unsigned)h[11] << 24;
+        if (n < (4u << 20)) { toc->resize(n); if (fread(&(*toc)[0], 1, n, f) != n) toc->clear(); }
+    }
+    fclose(f);
     return ok;
 }
+static int forma_arquivos(const char* cod, int traje, char letra)
+{
+    if (traje < 0 || traje > 99 || s_formas.empty()) return 0;
+    for (const char* e = "obm"; *e; e++) {
+        char n[24];
+        snprintf(n, sizeof n, "%.3s_%02d%c.em%c", cod, traje, letra, *e);
+        if (s_formas.find(std::string(1, '\0') + n + '\0') == std::string::npos) return 0;
+    }
+    return 1;
+}
+extern "C" int port_pacote_tem(const char* nome) { return s_formas.find(std::string(1, '\0') + nome + '\0') != std::string::npos; }     /* [75x33] so' o nome, sem pasta */
+/* 1 = o pacote tem os tres arquivos daquele traje naquele visual. Faltando um, o port fica no original. [75x30] p = Poseidon, so' o Versus pede */
+extern "C" int port_forma_tem(int visual, const char* cod, int traje) { return visual >= 1 && visual <= 3 && forma_arquivos(cod, traje, " bap"[visual]); }
+
+/* [75x31] Armaduras extras: formas.txt ao lado do patch_data.cpk, UTF-8, uma por linha: XXX;NN;letra;nome PT;nome ES. */
+struct Extra { char cod[4]; int traje; char letra; char16_t nome[2][32]; };
+static std::vector<Extra> s_extras;
+static bool extra_nome(const std::string& s, char16_t* o)   /* UTF-8, 1 a 31 letras do latim */
+{
+    int n = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        unsigned c = (unsigned char)s[i];
+        if (c >= 0x80) {
+            if (c < 0xC2 || c > 0xC3 || i + 1 >= s.size() || ((unsigned char)s[i + 1] & 0xC0) != 0x80) return false;
+            c = (c & 3) << 6 | ((unsigned char)s[++i] & 0x3F);
+        }
+        if (c < 0x20 || n == 31) return false;
+        o[n++] = (char16_t)c;
+    }
+    o[n] = 0;
+    return n > 0;
+}
+static void extras_ler(const char* dir)
+{
+    char p[600], l[512];
+    s_extras.clear();
+    snprintf(p, sizeof p, "%s/formas.txt", dir);
+    FILE* f = s_formas.empty() ? NULL : fopen(p, "rb");
+    for (int num = 1; f && fgets(l, sizeof l, f); num++) {
+        std::string t = l, c[5]; int k = 0; bool ok = true;
+        if (num == 1 && !t.compare(0, 3, "\xEF\xBB\xBF")) t.erase(0, 3);
+        if (t.find_first_not_of(" \t\r\n") == std::string::npos || t[0] == '#') continue;
+        for (char x : t) if (x == ';') { if (++k > 4) { ok = false; break; } } else if (x != '\r' && x != '\n') c[k] += x;
+        for (auto& s : c) { s.erase(0, s.find_first_not_of(" \t")); s.erase(s.find_last_not_of(" \t") + 1); }
+        Extra e = {};
+        ok = ok && k >= 3 && c[0].size() == 3 && c[1].size() == 2 && isdigit((unsigned char)c[1][0]) && isdigit((unsigned char)c[1][1])
+             && c[2].size() == 1 && c[2][0] >= 'c' && c[2][0] <= 'z' && c[2][0] != 'p' && extra_nome(c[3], e.nome[0]) && extra_nome(c[4].empty() ? c[3] : c[4], e.nome[1]);
+        if (ok) {
+            memcpy(e.cod, c[0].c_str(), 4); e.traje = atoi(c[1].c_str()); e.letra = c[2][0];
+            for (const auto& a : s_extras) if (!memcmp(a.cod, e.cod, 4) && a.traje == e.traje && a.letra == e.letra) ok = false;
+            ok = ok && forma_arquivos(e.cod, e.traje, e.letra);
+        }
+        if (ok) s_extras.push_back(e);
+        else fprintf(stderr, "[OPCOES] formas.txt, linha %d ignorada (formato, nome, repetida ou sem os tres arquivos no pacote)\n", num);
+    }
+    if (f) { fclose(f); fprintf(stderr, "[OPCOES] formas.txt: %d armaduras extras\n", (int)s_extras.size()); }
+}
+extern "C" int port_extra_total(void) { return (int)s_extras.size(); }
+extern "C" int port_extra_tem(int i, const char* cod, int traje) { return i >= 0 && i < (int)s_extras.size() && !memcmp(s_extras[i].cod, cod, 3) && s_extras[i].traje == traje; }
+extern "C" char port_extra_letra(int i) { return s_extras[i].letra; }
+extern "C" const char16_t* port_extra_nome(int i, int es) { return s_extras[i].nome[es != 0]; }
+extern "C" int port_visual_pacote(int i)
+{
+    if (i < 1 || i > 2) return i == 0;
+    const char fim[] = { " ba"[i], '.', 'e', 'm', 'o', 0 };
+    return s_formas.find(fim, 0, 6) != std::string::npos;
+}
+extern "C" int port_visual_ativo(void) { return s_visual; }
+/* Uma vez no boot, antes da janela e de o jogo abrir arquivos: escolhe o patch_data.cpk. Voz em portugues: o combinado; sem ele, so'
+ * a dublagem. Voz em japones ou sem nada disso: so' as formas. Opcao Visual desconhecida ou sem modelos no pacote = Batalha. */
+extern "C" void port_visual_ligar(void)
+{
+#ifdef _WIN32
+    const char *r = getenv("PS3_FORMAS_DIR"), *dub = getenv("PS3_PTBR_DIR");
+    if (!r || !*r) r = "../../../../visuais/preparo_forma";
+    if (!dub || !*dub) dub = "../../../../dublagem/ptbr";
+    char so[512], com[512];
+    /* [75x29] a primeira pasta que existir: todos os personagens; Seiya do Bravos e do Alma; so' o do Bravos */
+    for (const char* d : { "todos", "bravos_alma", "bravos" }) { snprintf(so, sizeof so, "%s/%s", r, d); if (pac_ler(so, NULL)) break; }
+    for (const char* d : { "todos", "bravos_alma", "bravos" }) { snprintf(com, sizeof com, "%s/%s_ptbr", r, d); if (pac_ler(com, NULL)) break; }
+    g_port_visual[0] = g_port_pac[0] = g_port_ptbr[0] = 0; s_formas.clear();
+    if (port_audio_ler()) {
+        const char* d = pac_ler(com, &s_formas) ? com : pac_ler(dub, NULL) ? dub : NULL;
+        if (d) { snprintf(g_port_pac, sizeof g_port_pac, "%s", d); snprintf(g_port_ptbr, sizeof g_port_ptbr, "%s", dub); }
+        fprintf(stderr, "[OPCOES] audio pt-BR: %s\n", !d ? "sem pacote valido; a voz fica em japones" : d == dub ? "so' a dublagem, sem os modelos novos" : "com os modelos novos");
+    }
+    if (!g_port_pac[0] && pac_ler(so, &s_formas)) snprintf(g_port_pac, sizeof g_port_pac, "%s", so);
+    extras_ler(g_port_pac);
+    if (port_visual_pacote(1) || port_visual_pacote(2)) snprintf(g_port_visual, sizeof g_port_visual, "%s", g_port_pac);
+    const int i = (int)GetPrivateProfileIntA("port", "visual", 0, PORT_INI);
+    s_visual = port_visual_pacote(i) ? i : 0;
+    if (i) fprintf(stderr, "[OPCOES] visual %d pedido, em uso %d%s\n", i, s_visual, i == s_visual ? "" : " (sem modelos no pacote)");
+    if (g_port_pac[0]) fprintf(stderr, "[OPCOES] pacote em uso: %s/patch_data.cpk; modelos: Bravos %s, Alma %s\n", g_port_pac,
+                               port_visual_pacote(1) ? "sim" : "nao", port_visual_pacote(2) ? "sim" : "nao");
+#endif
+}
+extern "C" void port_visual_salvar(int i)
+{
+#ifdef _WIN32
+    const char v[2] = { (char)('0' + i), 0 };
+    const BOOL ok = WritePrivateProfileStringA("port", "visual", v, PORT_INI);
+    fprintf(stderr, "[OPCOES] visual %d escolhido no menu%s\n", i, ok ? "" : " (NAO GRAVADO)");
+#endif
+}
+
+/* [75x11] func_00020300, no boot: 1 = ha' um pacote por cima do jogo, ja' escolhido em port_visual_ligar. */
+extern "C" int port_ptbr_ligar(void) { return g_port_pac[0] != 0; }
 
 /* [75x14] Desenho dos botoes: 0 = PS3, 1 = Xbox. Para um controle novo, acrescente o nome aqui e o item no menu.
  * Chamada uma vez no boot, antes de o jogo abrir arquivos. */
@@ -266,6 +382,32 @@ static void port_botoes_ligar(void)
     const UINT i = GetPrivateProfileIntA("port", "botoes", 1, PORT_INI);
     if (i && i < sizeof NOME / sizeof NOME[0])
         snprintf(g_port_botoes, sizeof g_port_botoes, "../../../../arte/botoes/%s.pac", NOME[i]);
+#endif
+}
+
+/* [75x17] Tela Player VS Player. O ini guarda o valor real (tempo 0 = infinito, player2 1 = pessoa); a tela usa o indice.
+ * Sem chave ou com valor desconhecido vale 90, 3 rounds, CPU, Normal. */
+static const char* const PVP_K[4] = { "pvp_tempo", "pvp_rounds", "pvp_player2", "pvp_dificuldade" };
+static const int PVP_V[4][3] = { { 90, 120, 0 }, { 1, 3, 5 }, { 0, 1, 1 }, { 0, 1, 2 } };
+extern "C" int port_pvp_ler(int i)
+{
+    static const int PADRAO[4] = { 0, 1, 0, 1 };
+#ifdef _WIN32
+    const int v = (int)GetPrivateProfileIntA("port", PVP_K[i], -1, PORT_INI);
+    for (int j = 0; j < 3; j++) if (PVP_V[i][j] == v) return j;
+#endif
+    return PADRAO[i];
+}
+extern "C" void port_pvp_salvar(const int* v)
+{
+#ifdef _WIN32
+    BOOL ok = TRUE;
+    for (int i = 0; i < 4; i++) {
+        char s[8];
+        snprintf(s, sizeof s, "%d", PVP_V[i][v[i]]);
+        if (!WritePrivateProfileStringA("port", PVP_K[i], s, PORT_INI)) ok = FALSE;
+    }
+    fprintf(stderr, "[OPCOES] pvp tempo %d rounds %d player2 %d dificuldade %d%s\n", PVP_V[0][v[0]], PVP_V[1][v[1]], PVP_V[2][v[2]], PVP_V[3][v[3]], ok ? "" : " (NAO GRAVADO)");
 #endif
 }
 

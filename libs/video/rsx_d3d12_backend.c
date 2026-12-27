@@ -445,6 +445,19 @@ typedef struct {
 } D3D12State;
 
 static D3D12State s_d3d;
+
+/* [75x18] Resolucao do render, em quartos [75x36]: 3 = 0,75x (960x540), 4 = a do jogo (1280x720), 6 = 1,5x (1920x1080). Vale para a sessao toda.
+ * Tudo que e' do jogo (width/height, OffRT, OffDS, viewport) segue nas medidas dele; so' muda o que vai para o D3D12.
+ * Mudam as superficies com a largura da tela (cena, profundidade, composicao); sombra, reflexo e a cadeia de brilho
+ * e desfoque ficam no tamanho original. Os shaders usam coordenada normalizada e nao mudam.
+ * shortcut: nenhum shader visto le x/y de WPOS nem DDX/DDY; se um passar a ler, dividir por esta escala no fp_hlsl. */
+static u32 s_esc = 4;
+static u32 esc_sup(u32 w) { return w == s_d3d.width ? s_esc : 4u; }   /* escala da superficie com esta largura */
+#define ESC(v, e) ((v) * (e) / 4u)
+#define DW ESC(s_d3d.width, s_esc)              /* backbuffer e texturas do tamanho da tela */
+#define DH ESC(s_d3d.height, s_esc)
+#define SW(r) ESC((r)->w, esc_sup((r)->w))      /* OffRT ou OffDS */
+#define SH(r) ESC((r)->h, esc_sup((r)->w))
 char g_rsx_title_base[128] = "ps3recomp";
 static u32 s_dbg_last_draws = 0;
 static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
@@ -1034,11 +1047,21 @@ void ps3_reiniciar_jogo(void)
     if (s_d3d.hwnd) PostMessageA(s_d3d.hwnd, WM_COMMAND, ID_GAME_RESET_JA, 0);
 }
 
-/* [75x15] Linha Resolucao de Opcoes > Tela: 1 = 1280x720, 4 = 1920x1080, o mesmo da barra Janela. */
-int ps3_janela_modo(void) { return s_win_mode; }
-void ps3_janela_pedir(int modo)
+/* [75x18] Linha Resolucao de Opcoes > Tela: vale para o render e so' na proxima abertura. A janela acompanha,
+ * menos em tela cheia. Sem a chave (ini antigo), a janela de 1080p decide. */
+int ps3_render_nivel(void) { return s_esc == 6 ? 2 : s_esc == 3 ? 0 : 1; }
+void ps3_render_salvar(int nivel)
 {
-    if (s_d3d.hwnd) PostMessageA(s_d3d.hwnd, WM_COMMAND, modo == 4 ? ID_WIN_1080 : ID_WIN_1X, 0);
+    const char* const v = nivel == 2 ? "1080" : nivel ? "720" : "540";      /* 540 usa a janela de 720 */
+    const BOOL ok = WritePrivateProfileStringA("port", "render", v, PORT_INI);
+    if (GetPrivateProfileIntA("port", "janela", 1, PORT_INI) != 3) WritePrivateProfileStringA("port", "janela", nivel == 2 ? "4" : "1", PORT_INI);
+    fprintf(stderr, "[OPCOES] render %s escolhido no menu%s%c", v, ok ? "" : " (NAO GRAVADO)", 10);
+}
+static void render_ler(void)
+{
+    const UINT jan = GetPrivateProfileIntA("port", "janela", 1, PORT_INI);
+    const UINT r = GetPrivateProfileIntA("port", "render", jan == 4 ? 1080 : 720, PORT_INI);
+    s_esc = r == 1080 ? 6u : r == 540 ? 3u : 4u;
 }
 
 #define PERGUNTA_RESET "Reiniciar o jogo do inicio?\nA sessao atual sera encerrada."
@@ -1095,7 +1118,7 @@ static LRESULT CALLBACK d3d12_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_KEYDOWN:
         if (wp == VK_F9) { request_reset(hwnd, PERGUNTA_RESET, NULL, NULL); return 0; }      /* [DIA73] reset pelo teclado */
-        if (wp == VK_F11) { window_apply_mode(hwnd, s_win_mode == 3 ? 1 : 3, s_win_w, s_win_h); return 0; }   /* [DIA73] tela cheia */
+        if (wp == VK_F11) { window_apply_mode(hwnd, s_win_mode != 3 ? 3 : s_esc == 6 ? 4 : 1, s_win_w, s_win_h); return 0; }   /* [DIA73] tela cheia */
         if (wp == VK_ESCAPE) {
             s_d3d.window_closed = 1;
             DestroyWindow(hwnd);
@@ -1247,8 +1270,8 @@ static int init_d3d12(u32 width, u32 height)
 
     /* Create swap chain */
     DXGI_SWAP_CHAIN_DESC1 sc_desc = {0};
-    sc_desc.Width = width;
-    sc_desc.Height = height;
+    sc_desc.Width = DW;
+    sc_desc.Height = DH;
     sc_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     sc_desc.SampleDesc.Count = 1;
     sc_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -1954,7 +1977,7 @@ static void dump_backbuffer_bmp(void)
 {
     if (!s_d3d.readback_buf) return;
     void* mapped = NULL;
-    D3D12_RANGE rr = {0, (SIZE_T)s_d3d.readback_pitch * s_d3d.height};
+    D3D12_RANGE rr = {0, (SIZE_T)s_d3d.readback_pitch * DH};
     if (FAILED(s_d3d.readback_buf->lpVtbl->Map(s_d3d.readback_buf, 0, &rr, &mapped)) || !mapped)
         return;
 
@@ -1966,7 +1989,7 @@ static void dump_backbuffer_bmp(void)
     FILE* f = fopen(path, "wb");
     if (!f) fprintf(stderr, "[dump] fopen FALHOU errno=%d path=%s\n", errno, path);
     if (f) {
-        u32 w = s_d3d.width, h = s_d3d.height;
+        u32 w = DW, h = DH;
         u32 padded = (w * 3 + 3) & ~3u;
         u32 imgsz  = padded * h;
         u32 filesz = 54 + imgsz;
@@ -1994,7 +2017,7 @@ static void dump_backbuffer_bmp(void)
             free(row);
         }
         fclose(f);
-        printf("[D3D12] dumped %s (%ux%u)\n", path, s_d3d.width, s_d3d.height);
+        printf("[D3D12] dumped %s (%ux%u)\n", path, DW, DH);
     }
     D3D12_RANGE wr = {0, 0};
     s_d3d.readback_buf->lpVtbl->Unmap(s_d3d.readback_buf, 0, &wr);
@@ -2219,13 +2242,13 @@ static void rsx_capture_frame(u32 fi, u32 ndraws, u32 capidx, int with_rts)
 
     /* Backbuffer (in PRESENT state at capture time) + every used offscreen RT. */
     snprintf(path, sizeof path, "%s/backbuffer.bmp", dir);
-    cap_readback_write(s_d3d.render_targets[fi], s_d3d.width, s_d3d.height,
+    cap_readback_write(s_d3d.render_targets[fi], DW, DH,
                        DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_PRESENT, fi, path);
     for (int i = 0; with_rts && i < MAX_OFF_RTS; i++) {
         OffRT* r = &s_d3d.off_rt[i];
         if (!r->res || !r->used) continue;
         snprintf(path, sizeof path, "%s/rt_%08X.bmp", dir, r->off);
-        cap_readback_write(r->res, r->w, r->h, r->dxgi, r->st, fi, path);
+        cap_readback_write(r->res, SW(r), SH(r), r->dxgi, r->st, fi, path);
     }
     /* SONDA dia 75j: RSX_CAP_TEX=<frames> -- para cada textura distinta
      * (t0..t3) amarrada pelos draws de DISPLAY do frame capturado: amostra do
@@ -2810,6 +2833,9 @@ static int vp_sampler(const D3D12DrawRecord* dr, int u)
     memcpy(s_d3d.samp_key[i], k, sizeof k);
     D3D12_SAMPLER_DESC s;
     rsx_sampler_desc(k, &s);
+    if (s_esc != 4 && s.Filter == D3D12_FILTER_MIN_MAG_MIP_POINT)
+        fprintf(stderr, "[1080] filtro ponto: textura %ux%u fmt=0x%02X raw=0x%08X alvo=0x%08X%c",
+                dr->tex[u].w, dr->tex[u].h, dr->tex[u].fmt, dr->tex[u].raw, dr->rt_off, 10);
     vp_sampler_write(i, &s);
     return (int)i;
 }
@@ -3689,6 +3715,32 @@ static DXGI_FORMAT vp_tex_dxgi(u32 fmt)
     }
 }
 
+/* [75x28] Versus: enquanto nao for nulo, a imagem "Sucesso!" do navi_HUD (512x60 DXT5, BR ou SP, reconhecida pelo conteudo) e'
+ * desenhada com estes 30720 bytes. A memoria do jogo nao muda. Posto por aviso_ler, em ppu_recomp_001.cpp. */
+const unsigned char* volatile g_port_aviso = 0;
+/* [75x34] Folhas de textura do Versus com as artes do Poseidon: largura, altura e soma da folha original, tamanho, DXT5. Postas por psd_folhas. */
+const unsigned char* volatile g_port_folhas[3] = { 0, 0, 0 };
+static const u8* port_tex_fonte(u32 off, u32 w, u32 h, u32 fmt)
+{
+    extern uint8_t* vm_base;
+    if ((fmt & 0x9Fu) == 0x88u) for (int i = 0; i < 3; i++) {
+        const unsigned char* const p = g_port_folhas[i];
+        u32 k[4];
+        if (!p) continue;
+        memcpy(k, p, sizeof k);
+        if (k[0] == w && k[1] == h && tex_csum(vm_base + off, k[3]) == k[2]) {
+            static int n[3]; if (!n[i]++) fprintf(stderr, "[POSEIDON] arte em uso: folha %d\n", i);
+            return p + 16;
+        }
+    }
+    const unsigned char* a = g_port_aviso;
+    if (!a || w != 512u || h != 60u || (fmt & 0x9Fu) != 0x88u) return vm_base + off;
+    const u32 c = tex_csum(vm_base + off, 30720u);
+    if (c != 0x82A3C63Bu && c != 0x1209F74Fu) return vm_base + off;
+    { static int n = 0; if (!n++) fprintf(stderr, "[VERSUS] avisos com a letra do jogo em uso\n"); }
+    return a;
+}
+
 static int vp_upload_tex_slot(u32 off, u32 w, u32 h, u32 fmt, int cube, u32 mips, u32 pitch_arg)
 {
     /* TEX_BUDGET=<n>: cap texture uploads per frame. Off by default -- it was
@@ -3755,7 +3807,7 @@ static int vp_upload_tex_slot(u32 off, u32 w, u32 h, u32 fmt, int cube, u32 mips
              * changed. Most of this scene's textures are static, and converting
              * every one of them every frame was ~70% of the frame's CPU time. */
             u32 nb = dxt ? (blkrow * blkrows) : (w * h * bpp);
-            u32 cs = TEX_CSUM(vm_base + c->off, nb);
+            u32 cs = TEX_CSUM(port_tex_fonte(c->off, w, h, fmt), nb);
             if (cs == c->csum) { c->used = 1; return i; }
             slot = i; break;                      /* stale: fall through and redo */
         }
@@ -4040,6 +4092,7 @@ static int vp_upload_tex_slot(u32 off, u32 w, u32 h, u32 fmt, int cube, u32 mips
         _face_bytes = (total + 127u) & ~127u;
     }
     const u32 _nfaces     = cube ? 6u : 1u;
+    const u8* const _fonte = cube ? 0 : port_tex_fonte(off, w, h, fmt);   /* [75x28] uma leitura so', p/ imagem e csum baterem */
     const u32 _off0 = off; u8* const _map0 = (u8*)mapped;
     for (u32 _f = 0; _f < _nfaces; _f++) {
     off    = _off0 + _f * _face_bytes;
@@ -4051,7 +4104,7 @@ static int vp_upload_tex_slot(u32 off, u32 w, u32 h, u32 fmt, int cube, u32 mips
     /* Pixel conversion -- deswizzle, channel order, block copy -- is RSX
      * semantics and lives in rsx_texture_layout.c, so a second backend gets
      * it by calling this rather than porting the loops again. */
-    rsx_texture_decode(mapped, pitch, vm_base + off, w, h, &tl,
+    rsx_texture_decode(mapped, pitch, _fonte ? _fonte : vm_base + off, w, h, &tl,
                        rsx_texture_argb_is_rgba());
 
     /* The diagnostics below only apply to the linear 8-bit case (Bink video
@@ -4351,7 +4404,7 @@ static int vp_upload_tex_slot(u32 off, u32 w, u32 h, u32 fmt, int cube, u32 mips
     t->off = off; t->key = key_off; t->w = w; t->h = h; t->fmt = fmt;
     t->cube = cube; t->used = 1;
     { u32 nb = dxt ? (blkrow * blkrows) : (w * h * bpp);
-      t->csum = TEX_CSUM(vm_base + off, nb); }
+      t->csum = TEX_CSUM(_fonte ? _fonte : vm_base + off, nb); }
     #undef TEX_CSUM
     return slot;
 }
@@ -4925,7 +4978,8 @@ static int off_rt_get(u32 off, u32 w, u32 h, u32 rsx_fmt)
     D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC td = {0};
     td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    td.Width = w; td.Height = h; td.DepthOrArraySize = 1; td.MipLevels = 1;
+    const u32 ew = ESC(w, esc_sup(w)), eh = ESC(h, esc_sup(w));
+    td.Width = ew; td.Height = eh; td.DepthOrArraySize = 1; td.MipLevels = 1;
     td.Format = want_fmt; td.SampleDesc.Count = 1;
     td.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -4952,13 +5006,13 @@ static int off_rt_get(u32 off, u32 w, u32 h, u32 rsx_fmt)
         u32 bpp = (want_fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) ? 8u :
                   (want_fmt == DXGI_FORMAT_R32G32B32A32_FLOAT) ? 16u :
                   (want_fmt == DXGI_FORMAT_R32_FLOAT) ? 4u : 4u;
-        u32 pitch = (w * bpp + 255) & ~255u;
+        u32 pitch = (ew * bpp + 255) & ~255u;
         u32 src = cellGcmResolveOffset(off);
         if (vm_base && src != 0xFFFFFFFFu) {
             D3D12_HEAP_PROPERTIES hu = {0}; hu.Type = D3D12_HEAP_TYPE_UPLOAD;
             D3D12_RESOURCE_DESC bd = {0};
             bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-            bd.Width = (u64)pitch * h; bd.Height = 1; bd.DepthOrArraySize = 1;
+            bd.Width = (u64)pitch * eh; bd.Height = 1; bd.DepthOrArraySize = 1;
             bd.MipLevels = 1; bd.SampleDesc.Count = 1;
             bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
             if (SUCCEEDED(s_d3d.device->lpVtbl->CreateCommittedResource(
@@ -4968,29 +5022,32 @@ static int off_rt_get(u32 off, u32 w, u32 h, u32 rsx_fmt)
                 void* mp = NULL; D3D12_RANGE nr = {0,0};
                 if (SUCCEEDED(r->up->lpVtbl->Map(r->up, 0, &nr, &mp)) && mp) {
                     const u8* sp = vm_base + src;
-                    for (u32 y = 0; y < h; y++) {
-                        const u8* srow = sp + (u64)y * w * bpp;
+                    for (u32 y = 0; y < eh; y++) {
+                        const u8* srow = sp + (u64)(y * h / eh) * w * bpp;
                         u8* drow = (u8*)mp + (u64)y * pitch;
                         if (want_fmt == DXGI_FORMAT_R8G8B8A8_UNORM) {
                             /* guest A8R8G8B8 (bytes A,R,G,B) -> R,G,B,A */
-                            for (u32 x = 0; x < w; x++) {
-                                drow[x*4+0] = srow[x*4+1];
-                                drow[x*4+1] = srow[x*4+2];
-                                drow[x*4+2] = srow[x*4+3];
-                                drow[x*4+3] = srow[x*4+0];
+                            for (u32 x = 0; x < ew; x++) {
+                                const u32 g = x * w / ew;
+                                drow[x*4+0] = srow[g*4+1];
+                                drow[x*4+1] = srow[g*4+2];
+                                drow[x*4+2] = srow[g*4+3];
+                                drow[x*4+3] = srow[g*4+0];
                             }
                         } else if (want_fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-                            for (u32 x = 0; x < w * 4; x++) {   /* u16 halves, BE */
-                                drow[x*2+0] = srow[x*2+1];
-                                drow[x*2+1] = srow[x*2+0];
+                            for (u32 x = 0; x < ew * 4; x++) {   /* u16 halves, BE */
+                                const u32 g = (x / 4 * w / ew) * 4 + x % 4;
+                                drow[x*2+0] = srow[g*2+1];
+                                drow[x*2+1] = srow[g*2+0];
                             }
                         } else {                                 /* u32 floats, BE */
-                            u32 nw = (w * bpp) / 4;
-                            for (u32 x = 0; x < nw; x++) {
-                                drow[x*4+0] = srow[x*4+3];
-                                drow[x*4+1] = srow[x*4+2];
-                                drow[x*4+2] = srow[x*4+1];
-                                drow[x*4+3] = srow[x*4+0];
+                            const u32 c = bpp / 4;
+                            for (u32 x = 0; x < ew * c; x++) {
+                                const u32 g = (x / c * w / ew) * c + x % c;
+                                drow[x*4+0] = srow[g*4+3];
+                                drow[x*4+1] = srow[g*4+2];
+                                drow[x*4+2] = srow[g*4+1];
+                                drow[x*4+3] = srow[g*4+0];
                             }
                         }
                     }
@@ -5001,8 +5058,8 @@ static int off_rt_get(u32 off, u32 w, u32 h, u32 rsx_fmt)
                     csrc.pResource = r->up;
                     csrc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
                     csrc.PlacedFootprint.Footprint.Format   = want_fmt;
-                    csrc.PlacedFootprint.Footprint.Width    = w;
-                    csrc.PlacedFootprint.Footprint.Height   = h;
+                    csrc.PlacedFootprint.Footprint.Width    = ew;
+                    csrc.PlacedFootprint.Footprint.Height   = eh;
                     csrc.PlacedFootprint.Footprint.Depth    = 1;
                     csrc.PlacedFootprint.Footprint.RowPitch = pitch;
                     s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &cdst, 0, 0, 0, &csrc, NULL);
@@ -5164,7 +5221,7 @@ static int off_ds_get(u32 off, u32 w, u32 h)
     D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC td = {0};
     td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    td.Width = w; td.Height = h; td.DepthOrArraySize = 1; td.MipLevels = 1;
+    td.Width = ESC(w, esc_sup(w)); td.Height = ESC(h, esc_sup(w)); td.DepthOrArraySize = 1; td.MipLevels = 1;
     td.Format = DXGI_FORMAT_R24G8_TYPELESS; td.SampleDesc.Count = 1;
     td.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
     D3D12_CLEAR_VALUE cv = {0};
@@ -5277,8 +5334,8 @@ static void ds_convert(int i, int rt)
     off_rt_transition(rt, D3D12_RESOURCE_STATE_RENDER_TARGET);
     D3D12_CPU_DESCRIPTOR_HANDLE rh = off_rt_rtv(rt);
     cl->lpVtbl->OMSetRenderTargets(cl, 1, &rh, FALSE, NULL);
-    D3D12_VIEWPORT vp = {0, 0, (float)r->w, (float)r->h, 0.0f, 1.0f};
-    D3D12_RECT sc = {0, 0, (LONG)r->w, (LONG)r->h};
+    D3D12_VIEWPORT vp = {0, 0, (float)SW(r), (float)SH(r), 0.0f, 1.0f};
+    D3D12_RECT sc = {0, 0, (LONG)SW(r), (LONG)SH(r)};
     cl->lpVtbl->RSSetViewports(cl, 1, &vp);
     cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
     cl->lpVtbl->SetGraphicsRootSignature(cl, s_d3d.dsconv_rs);
@@ -5325,7 +5382,7 @@ static void screen_copy_capture(u32 fi)
                 D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
                 D3D12_RESOURCE_DESC td = {0};
                 td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-                td.Width = s_d3d.width; td.Height = s_d3d.height;
+                td.Width = DW; td.Height = DH;
                 td.DepthOrArraySize = 1; td.MipLevels = 1;
                 td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
                 td.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
@@ -5375,8 +5432,8 @@ static void screen_copy_capture(u32 fi)
                       cd.pResource = s_d3d.readback_buf;
                       cd.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
                       cd.PlacedFootprint.Footprint.Format   = DXGI_FORMAT_R8G8B8A8_UNORM;
-                      cd.PlacedFootprint.Footprint.Width    = s_d3d.width;
-                      cd.PlacedFootprint.Footprint.Height   = s_d3d.height;
+                      cd.PlacedFootprint.Footprint.Width    = DW;
+                      cd.PlacedFootprint.Footprint.Height   = DH;
                       cd.PlacedFootprint.Footprint.Depth    = 1;
                       cd.PlacedFootprint.Footprint.RowPitch = s_d3d.readback_pitch;
                       cs.pResource = s_screen_copy;
@@ -5485,7 +5542,7 @@ static int comp_hold_init(void)
       D3D12_RESOURCE_DESC rd = {0};
       hp.Type = D3D12_HEAP_TYPE_DEFAULT;
       rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-      rd.Width = s_d3d.width; rd.Height = s_d3d.height;
+      rd.Width = DW; rd.Height = DH;
       rd.DepthOrArraySize = 1; rd.MipLevels = 1;
       rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
       rd.SampleDesc.Count = 1;
@@ -5519,6 +5576,7 @@ static void comp_hold_copy_from(int slot)
     cw = r->w < s_d3d.width  ? r->w : s_d3d.width;
     ch = r->h < s_d3d.height ? r->h : s_d3d.height;
     if (!cw || !ch) return;
+    cw = ESC(cw, esc_sup(r->w)); ch = ESC(ch, esc_sup(r->w));
     cl = s_d3d.cmd_list;
     b[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     b[0].Transition.pResource   = r->res;
@@ -5618,7 +5676,7 @@ static int ui_hold_init(void)
       D3D12_RESOURCE_DESC rd = {0};
       hp.Type = D3D12_HEAP_TYPE_DEFAULT;
       rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-      rd.Width = s_d3d.width; rd.Height = s_d3d.height;
+      rd.Width = DW; rd.Height = DH;
       rd.DepthOrArraySize = 1; rd.MipLevels = 1;
       rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
       rd.SampleDesc.Count = 1;
@@ -5737,6 +5795,7 @@ static void composite_present(u32 fi)
     u32 cw = r->w < s_d3d.width  ? r->w : s_d3d.width;
     u32 ch = r->h < s_d3d.height ? r->h : s_d3d.height;
     if (!cw || !ch) return;
+    cw = ESC(cw, esc_sup(r->w)); ch = ESC(ch, esc_sup(r->w));
     { static int n = 0;
       if (PS3_LOG_FIRST(n, 3)) fprintf(stderr, "[COMPOSITE] RT 0x%08X %ux%u -> backbuffer%c",
                            want, cw, ch, 10); }
@@ -5975,7 +6034,7 @@ static int brilho_init(void)
       hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors = 1; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
       hp.Type = D3D12_HEAP_TYPE_DEFAULT;
       rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-      rd.Width = s_d3d.width; rd.Height = s_d3d.height; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+      rd.Width = DW; rd.Height = DH; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
       rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; rd.SampleDesc.Count = 1;
       if (FAILED(s_d3d.device->lpVtbl->CreateDescriptorHeap(s_d3d.device, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_brilho_heap)) ||
           FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &rd,
@@ -6015,8 +6074,8 @@ static void brilho_aplica(u32 fi)
     cl->lpVtbl->ResourceBarrier(cl, 2, b);
     { D3D12_CPU_DESCRIPTOR_HANDLE rh = comp38_bb_rtv(fi);
       D3D12_GPU_DESCRIPTOR_HANDLE gh;
-      D3D12_VIEWPORT vp = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
-      D3D12_RECT sc = {0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height};
+      D3D12_VIEWPORT vp = {0, 0, (float)DW, (float)DH, 0.0f, 1.0f};
+      D3D12_RECT sc = {0, 0, (LONG)DW, (LONG)DH};
       ID3D12DescriptorHeap* hp[] = { s_brilho_heap };
       s_brilho_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_brilho_heap, &gh);
       cl->lpVtbl->OMSetRenderTargets(cl, 1, &rh, FALSE, NULL);
@@ -6043,8 +6102,8 @@ static void comp38_draw_layer_rtv(u32 fi, int slot, int blend,
     OffRT* r = &s_d3d.off_rt[slot];
     off_rt_transition(slot, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     cl->lpVtbl->OMSetRenderTargets(cl, 1, &rh, FALSE, NULL);
-    D3D12_VIEWPORT vp = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
-    D3D12_RECT sc = {0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height};
+    D3D12_VIEWPORT vp = {0, 0, (float)DW, (float)DH, 0.0f, 1.0f};
+    D3D12_RECT sc = {0, 0, (LONG)DW, (LONG)DH};
     cl->lpVtbl->RSSetViewports(cl, 1, &vp);
     cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
     cl->lpVtbl->SetGraphicsRootSignature(cl, s_comp38_rs);
@@ -6297,7 +6356,8 @@ static void scanout_auto_present(u32 fi)
         return;
     extern u8* vm_base;
     if (!vm_base) return;
-    const u32 up_pitch = (gw * 4u + 255u) & ~255u;   /* 256-byte rows */
+    const u32 ew = ESC(gw, s_esc), eh = ESC(gh, s_esc);
+    const u32 up_pitch = (ew * 4u + 255u) & ~255u;   /* 256-byte rows */
     static ID3D12Resource* up = NULL;
     static u32 up_w = 0, up_h = 0;
     if (!up || up_w != gw || up_h != gh) {
@@ -6305,7 +6365,7 @@ static void scanout_auto_present(u32 fi)
         D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_UPLOAD;
         D3D12_RESOURCE_DESC bd = {0};
         bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width  = (u64)up_pitch * gh; bd.Height = 1;
+        bd.Width  = (u64)up_pitch * eh; bd.Height = 1;
         bd.DepthOrArraySize = 1; bd.MipLevels = 1;
         bd.Format = DXGI_FORMAT_UNKNOWN; bd.SampleDesc.Count = 1;
         bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -6324,17 +6384,18 @@ static void scanout_auto_present(u32 fi)
     { const u8* srow = vm_base + 0xC0000000u + off;
       void* m = NULL; D3D12_RANGE nr = {0, 0};
       if (FAILED(up->lpVtbl->Map(up, 0, &nr, &m)) || !m) return;
-      for (u32 y = 0; y < gh; y++) {
-          const u8* s = srow + (size_t)y * gpitch;
+      for (u32 y = 0; y < eh; y++) {
+          const u8* s = srow + (size_t)(y * 4u / s_esc) * gpitch;
           u8* dp = (u8*)m + (size_t)y * up_pitch;
-          for (u32 x = 0; x < gw; x++) {
-              dp[x*4+0] = s[x*4+1];
-              dp[x*4+1] = s[x*4+2];
-              dp[x*4+2] = s[x*4+3];
+          for (u32 x = 0; x < ew; x++) {
+              const u32 g = x * 4u / s_esc;
+              dp[x*4+0] = s[g*4+1];
+              dp[x*4+1] = s[g*4+2];
+              dp[x*4+2] = s[g*4+3];
               dp[x*4+3] = 0xFF;
           }
       }
-      D3D12_RANGE wr = {0, (SIZE_T)up_pitch * gh};
+      D3D12_RANGE wr = {0, (SIZE_T)up_pitch * eh};
       up->lpVtbl->Unmap(up, 0, &wr); }
 
     D3D12_RESOURCE_BARRIER gb = {0};
@@ -6351,8 +6412,8 @@ static void scanout_auto_present(u32 fi)
     sl.pResource = up; sl.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     sl.PlacedFootprint.Offset = 0;
     sl.PlacedFootprint.Footprint.Format   = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sl.PlacedFootprint.Footprint.Width    = gw;
-    sl.PlacedFootprint.Footprint.Height   = gh;
+    sl.PlacedFootprint.Footprint.Width    = ew;
+    sl.PlacedFootprint.Footprint.Height   = eh;
     sl.PlacedFootprint.Footprint.Depth    = 1;
     sl.PlacedFootprint.Footprint.RowPitch = up_pitch;
     s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dl, 0, 0, 0, &sl, NULL);
@@ -6406,6 +6467,67 @@ static void d3d12_print_stats(void)
     fflush(stdout);
 }
 
+/* [75x18] fps e tempo de GPU por quadro apresentado, uma linha a cada 10 s, para comparar 720 e 1080. */
+static ID3D12QueryHeap* s_ts_heap;
+static ID3D12Resource*  s_ts_buf;
+static u64 s_ts_freq;
+static int s_ts_cheio[FRAME_COUNT];
+static double s_ts_soma, s_ts_max;
+static void ts_inicio(u32 fi)      /* depois do Reset: a GPU ja' terminou o lote anterior deste indice */
+{
+    static int tentou = 0;
+    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
+    if (!tentou) {
+        D3D12_QUERY_HEAP_DESC qd = {0};
+        D3D12_HEAP_PROPERTIES hp = {0};
+        D3D12_RESOURCE_DESC rd = {0};
+        tentou = 1;
+        qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; qd.Count = FRAME_COUNT * 2;
+        hp.Type = D3D12_HEAP_TYPE_READBACK;
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = FRAME_COUNT * 16; rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+        rd.SampleDesc.Count = 1; rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(s_d3d.cmd_queue->lpVtbl->GetTimestampFrequency(s_d3d.cmd_queue, &s_ts_freq)) || !s_ts_freq ||
+            FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &rd,
+                   D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void**)&s_ts_buf)) ||
+            FAILED(s_d3d.device->lpVtbl->CreateQueryHeap(s_d3d.device, &qd, &IID_ID3D12QueryHeap, (void**)&s_ts_heap))) {
+            s_ts_heap = NULL;
+            fprintf(stderr, "[DESEMP] sem medida de GPU%c", 10);
+        }
+    }
+    if (!s_ts_heap) return;
+    if (s_ts_cheio[fi]) {
+        void* m = NULL; D3D12_RANGE r = {fi * 16u, fi * 16u + 16u}, nada = {0, 0};
+        s_ts_cheio[fi] = 0;
+        if (SUCCEEDED(s_ts_buf->lpVtbl->Map(s_ts_buf, 0, &r, &m)) && m) {
+            const u64* t = (const u64*)m + fi * 2u;
+            const double ms = t[1] > t[0] ? (double)(t[1] - t[0]) * 1000.0 / (double)s_ts_freq : 0.0;
+            s_ts_soma += ms; if (ms > s_ts_max) s_ts_max = ms;
+            s_ts_buf->lpVtbl->Unmap(s_ts_buf, 0, &nada);
+        }
+    }
+    cl->lpVtbl->EndQuery(cl, s_ts_heap, D3D12_QUERY_TYPE_TIMESTAMP, fi * 2u);
+}
+static void ts_fim(u32 fi)
+{
+    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
+    if (!s_ts_heap) return;
+    cl->lpVtbl->EndQuery(cl, s_ts_heap, D3D12_QUERY_TYPE_TIMESTAMP, fi * 2u + 1u);
+    cl->lpVtbl->ResolveQueryData(cl, s_ts_heap, D3D12_QUERY_TYPE_TIMESTAMP, fi * 2u, 2, s_ts_buf, fi * 16u);
+    s_ts_cheio[fi] = 1;
+}
+static void ts_log(void)           /* uma vez por quadro apresentado */
+{
+    static ULONGLONG t0 = 0; static u32 n = 0;
+    const ULONGLONG t = GetTickCount64();
+    if (!t0) t0 = t;
+    n++;
+    if (t - t0 < 10000) return;
+    fprintf(stderr, "[DESEMP] render %ux%u fps=%.1f gpu=%.2f ms por quadro (maior lote %.2f ms) draws=%u%c",
+            DW, DH, n * 1000.0 / (double)(t - t0), s_ts_soma / n, s_ts_max, s_dbg_last_draws, 10);
+    t0 = t; n = 0; s_ts_soma = s_ts_max = 0.0;
+}
+
 static void render_frame(void)
 {
     double _rf0 = perf_on() ? perf_now() : 0.0;
@@ -6437,12 +6559,12 @@ static void render_frame(void)
 
     /* Lazily create the readback buffer the first time a dump is requested. */
     if (s_d3d.dump_frames_left > 0 && !s_d3d.readback_buf) {
-        s_d3d.readback_pitch = (s_d3d.width * 4 + 255) & ~255u;
+        s_d3d.readback_pitch = (DW * 4 + 255) & ~255u;
         D3D12_HEAP_PROPERTIES hp = {0};
         hp.Type = D3D12_HEAP_TYPE_READBACK;
         D3D12_RESOURCE_DESC rd = {0};
         rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        rd.Width = (u64)s_d3d.readback_pitch * s_d3d.height;
+        rd.Width = (u64)s_d3d.readback_pitch * DH;
         rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
         rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -6456,6 +6578,7 @@ static void render_frame(void)
     s_d3d.cmd_allocators[fi]->lpVtbl->Reset(s_d3d.cmd_allocators[fi]);
     s_d3d.cmd_list->lpVtbl->Reset(s_d3d.cmd_list, s_d3d.cmd_allocators[fi], NULL);
     s_d3d.tex_ring_used[fi] = 0;   /* this frame index's copies are done */
+    ts_inicio(fi);
 
     /* Upload the bound font atlas into an R8_UNORM texture and create its SRV.
      * The atlas is a linear 8-bit coverage map, so a straight row copy (no
@@ -7015,8 +7138,8 @@ static void render_frame(void)
     }
 
     /* Set viewport and scissor */
-    D3D12_VIEWPORT viewport = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
-    D3D12_RECT scissor = {0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height};
+    D3D12_VIEWPORT viewport = {0, 0, (float)DW, (float)DH, 0.0f, 1.0f};
+    D3D12_RECT scissor = {0, 0, (LONG)DW, (LONG)DH};
     s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &viewport);
     s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &scissor);
 
@@ -7328,12 +7451,12 @@ static void render_frame(void)
                     D3D12_CPU_DESCRIPTOR_HANDLE rh[4];
                     UINT nrt = 1;
                     rh[0] = rtv_handle;
-                    D3D12_VIEWPORT vp = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
+                    D3D12_VIEWPORT vp = {0, 0, (float)DW, (float)DH, 0.0f, 1.0f};
                     if (want >= 0) {
                         off_rt_transition(want, D3D12_RESOURCE_STATE_RENDER_TARGET);
                         rh[0] = off_rt_rtv(want);
-                        vp.Width  = (float)s_d3d.off_rt[want].w;
-                        vp.Height = (float)s_d3d.off_rt[want].h;
+                        vp.Width  = (float)SW(&s_d3d.off_rt[want]);
+                        vp.Height = (float)SH(&s_d3d.off_rt[want]);
                     }
                     for (int _m = 0; _m < 3 && wantm[_m] >= 0; _m++) {
                         off_rt_transition(wantm[_m], D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -7344,8 +7467,8 @@ static void render_frame(void)
                         off_ds_transition(wantz, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                         cur_dsv = off_ds_dsv(wantz);
                         if (dr->no_color) {
-                            vp.Width  = (float)s_d3d.off_ds[wantz].w;
-                            vp.Height = (float)s_d3d.off_ds[wantz].h;
+                            vp.Width  = (float)SW(&s_d3d.off_ds[wantz]);
+                            vp.Height = (float)SH(&s_d3d.off_ds[wantz]);
                         }
                     }
                     D3D12_RECT sc = {0, 0, (LONG)vp.Width, (LONG)vp.Height};
@@ -7492,6 +7615,11 @@ static void render_frame(void)
                         dvp.Width    = (float)dr->vp_w;
                         dvp.Height   = (float)dr->vp_h;
                     }
+                    {   /* [75x18] a conta acima e' nas medidas do jogo */
+                        const float e = (float)(cur_nc && cur_z >= 0 ? esc_sup(s_d3d.off_ds[cur_z].w) :
+                                                cur_rt >= 0 ? esc_sup(s_d3d.off_rt[cur_rt].w) : s_esc) * 0.25f;
+                        dvp.TopLeftX *= e; dvp.TopLeftY *= e; dvp.Width *= e; dvp.Height *= e;
+                    }
                     D3D12_RECT dsc = {(LONG)dvp.TopLeftX, (LONG)dvp.TopLeftY,
                                       (LONG)(dvp.TopLeftX + dvp.Width),
                                       (LONG)(dvp.TopLeftY + dvp.Height)};
@@ -7600,8 +7728,8 @@ static void render_frame(void)
             /* Leave the backbuffer bound for the dump/present epilogue. */
             if (cur_rt >= 0) {
                 s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, 1, &rtv_handle, FALSE, &dsv_handle);
-                D3D12_VIEWPORT vp = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
-                D3D12_RECT sc = {0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height};
+                D3D12_VIEWPORT vp = {0, 0, (float)DW, (float)DH, 0.0f, 1.0f};
+                D3D12_RECT sc = {0, 0, (LONG)DW, (LONG)DH};
                 s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &vp);
                 s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &sc);
             }
@@ -7748,15 +7876,15 @@ static void render_frame(void)
             OffRT* r = &s_d3d.off_rt[rt];
             u32 bpp = (r->dxgi == DXGI_FORMAT_R16G16B16A16_FLOAT) ? 8 :
                       (r->dxgi == DXGI_FORMAT_R32G32B32A32_FLOAT) ? 16 : 4;
-            u32 pitch = (r->w * bpp + 255) & ~255u;
+            u32 pitch = (SW(r) * bpp + 255) & ~255u;
             fprintf(stderr, "[RTT_SAVERT] rt=%d w=%u h=%u bpp=%u pitch=%u dxgi=%d bytes=%llu\n",
-                    rt, r->w, r->h, bpp, pitch, (int)r->dxgi,
-                    (unsigned long long)((u64)pitch * r->h));
+                    rt, SW(r), SH(r), bpp, pitch, (int)r->dxgi,
+                    (unsigned long long)((u64)pitch * SH(r)));
             if (!s_rtsave_buf) {
                 D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_READBACK;
                 D3D12_RESOURCE_DESC rd = {0};
                 rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-                rd.Width = (u64)pitch * r->h; rd.Height = 1; rd.DepthOrArraySize = 1;
+                rd.Width = (u64)pitch * SH(r); rd.Height = 1; rd.DepthOrArraySize = 1;
                 rd.MipLevels = 1; rd.SampleDesc.Count = 1;
                 rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
                 s_d3d.device->lpVtbl->CreateCommittedResource(
@@ -7771,8 +7899,8 @@ static void render_frame(void)
                 cdst.pResource = s_rtsave_buf;
                 cdst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
                 cdst.PlacedFootprint.Footprint.Format   = (DXGI_FORMAT)r->dxgi;
-                cdst.PlacedFootprint.Footprint.Width    = r->w;
-                cdst.PlacedFootprint.Footprint.Height   = r->h;
+                cdst.PlacedFootprint.Footprint.Width    = SW(r);
+                cdst.PlacedFootprint.Footprint.Height   = SH(r);
                 cdst.PlacedFootprint.Footprint.Depth    = 1;
                 cdst.PlacedFootprint.Footprint.RowPitch = pitch;
                 csrc.pResource = r->res;
@@ -7780,10 +7908,10 @@ static void render_frame(void)
                 s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &cdst, 0, 0, 0, &csrc, NULL);
                 off_rt_transition(rt, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 s_rtsave_state = 1;
-                s_rtsave_w = r->w; s_rtsave_h = r->h;
+                s_rtsave_w = SW(r); s_rtsave_h = SH(r);
                 s_rtsave_pitch = pitch; s_rtsave_dxgi = r->dxgi;
                 fprintf(stderr, "[RTT_SAVERT] copy queued: rt=%d %ux%u pitch=%u\n",
-                        rt, r->w, r->h, pitch);
+                        rt, SW(r), SH(r), pitch);
                 _done = 1;
             }
         }
@@ -7840,8 +7968,8 @@ skip_dump_consider: ;
         dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         dst.PlacedFootprint.Offset = 0;
         dst.PlacedFootprint.Footprint.Format   = DXGI_FORMAT_R8G8B8A8_UNORM;
-        dst.PlacedFootprint.Footprint.Width    = s_d3d.width;
-        dst.PlacedFootprint.Footprint.Height   = s_d3d.height;
+        dst.PlacedFootprint.Footprint.Width    = DW;
+        dst.PlacedFootprint.Footprint.Height   = DH;
         dst.PlacedFootprint.Footprint.Depth    = 1;
         dst.PlacedFootprint.Footprint.RowPitch = s_d3d.readback_pitch;
         src.pResource = s_d3d.render_targets[fi];
@@ -7870,6 +7998,7 @@ skip_dump_consider: ;
     }
 
     /* Close and execute */
+    ts_fim(fi);
     s_d3d.cmd_list->lpVtbl->Close(s_d3d.cmd_list);
     ID3D12CommandList* cmd_lists[] = {(ID3D12CommandList*)s_d3d.cmd_list};
     s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, cmd_lists);
@@ -8050,6 +8179,7 @@ skip_dump_consider: ;
         else
             s_d3d.swap_chain->lpVtbl->Present(s_d3d.swap_chain, 0,
                                               s_d3d.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        ts_log();
     }
     rdoc_frame_end();
 
@@ -8081,7 +8211,7 @@ skip_dump_consider: ;
             scene_title(tb, sizeof(tb), g_rsx_title_base, s_scene.number,
                         s_scene.usm_opens, s_scene.usm_closes, g_fs_usm_name,
                         s_tframes * 1000.0 / (double)(tnow - s_tt0),
-                        scene_draws(&s_scene), s_d3d.width, s_d3d.height);
+                        scene_draws(&s_scene), DW, DH);
             prep_titulo(tb, sizeof tb);
             SetWindowTextA(s_d3d.hwnd, tb);
             s_tframes = 0;
@@ -10186,6 +10316,7 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
     memset(&s_d3d, 0, sizeof(s_d3d));
     s_d3d.width = width;
     s_d3d.height = height;
+    render_ler();
     s_d3d.clear_color[0] = 0.0f;
     s_d3d.clear_color[1] = 0.0f;
     s_d3d.clear_color[2] = 0.1f;
@@ -10245,7 +10376,7 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
     s_d3d.initialized = 1;
     s_d3d.last_fps_time = GetTickCount64();
 
-    printf("[D3D12] Backend ready: %ux%u\n", width, height);
+    printf("[D3D12] Backend ready: %ux%u, render %ux%u\n", width, height, DW, DH);
     return 0;
 }
 

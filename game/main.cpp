@@ -503,6 +503,7 @@ int main(int argc, char** argv)
 #ifdef _WIN32
     aplicar_pedidos_save();
     port_botoes_ligar();     /* [75x14] */
+    port_visual_ligar();     /* [75x22] */
 #endif
     ppu_recomp_register();   /* lifted function table -> address map */
     ps3_load_prx_modules();  /* this game's lifted system PRX, if it has any */

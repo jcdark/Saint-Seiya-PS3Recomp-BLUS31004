@@ -673,6 +673,9 @@ static u32 enumerate_save_files(const char* save_path,
 }
 
 /* Execute file callback: read/write/delete files in the save directory */
+/* [75x19] 1 = Modo Versus ativo: save e trofeus respondem como gravados, sem tocar no disco. */
+int ps3_gravacao_suspensa;
+
 static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
 {
     if (!set) return CELL_SAVEDATA_ERROR_PARAM;
@@ -690,6 +693,11 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
         strchr(name, '/') || strchr(name, '\\') || !strcmp(name, ".") || !strcmp(name, "..") ||
         (set->fileOperation != CELL_SAVEDATA_FILEOP_DELETE && !set->fileBuf))
         return CELL_SAVEDATA_ERROR_PARAM;
+    if (ps3_gravacao_suspensa && set->fileOperation != CELL_SAVEDATA_FILEOP_READ) {
+        printf("[cellSaveData] Versus ativo: '%s' nao gravado\n", name);
+        return set->fileOperation == CELL_SAVEDATA_FILEOP_DELETE ? 0
+             : (s32)(set->fileSize < set->fileBufSize ? set->fileSize : set->fileBufSize);
+    }
     char file_path[1024];
     snprintf(file_path, sizeof(file_path), "%s/%s", save_path, name);
 #ifdef _WIN32
@@ -976,7 +984,7 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
     }
 
     /* Write PARAM.SFO if stat set provided params and we're saving */
-    if (is_save && statSet.setParam) {
+    if (is_save && statSet.setParam && !ps3_gravacao_suspensa) {
         ensure_dirs(save_path);
         CellSaveDataSystemFileParam params;
         memcpy(&params, statSet.setParam, sizeof(params));
