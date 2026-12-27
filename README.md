@@ -17,12 +17,13 @@ The upstream README is preserved at [README_UPSTREAM.md](README_UPSTREAM.md).
 
 ---
 
-## Progress (Dec 26, 2026, build 75x16)
+## Progress (Dec 27, 2026, build 75x37)
 
-**The game is now playable** (owner's words): boots reach in-engine battles
+**The game is playable** (owner's words): boots reach in-engine battles
 (Seiya × Mu, health bar and dialogue) cleanly, the cutscenes have proper
-video and audio, the 3D render colors are correct and, since build 75x7,
-the tested stage (Taurus House) runs at ~29 fps.
+video and audio, the 3D render colors are correct and the tested stage runs
+at ~29 fps. On top of that, the port now renders natively up to 1920x1080
+and has its own **Versus mode**.
 
 **Working:**
 
@@ -38,9 +39,8 @@ the tested stage (Taurus House) runs at ~29 fps.
 - Audio: background music, sound effects, movies with audio, **narrator
   voice in cutscenes** (stream-set classification, build 75u11) and cutscene
   music at fixed 0.30 gain (build 75u12) — both owner-approved by ear.
-- **Menu music volume honored** (build 75x13/75x14; owner's verdict pending):
-  the music slider is applied after the leveler, so the voice is untouched
-  (simulated: 7 = -3.1 dB, 3 = -10.5 dB).
+  **Menu music volume honored** (build 75x13/75x14): applied after the
+  leveler, so the voice is untouched.
 - **Performance** (builds 75x1–75x7): the ~15 fps floor was the port's own
   video thread, not the game's code — textures are checked once per batch,
   non-indexed draws take the indexed path (a 256-vertex batch becomes one
@@ -57,30 +57,75 @@ the tested stage (Taurus House) runs at ~29 fps.
   preparation** (build 75sh2) compiles the game's on-disc shader programs
   into that cache at startup: same scene, empty cache, longest pause
   2.56 s → 0.21 s, 94 shaders compiled during play → 1 (hit rate 93/94).
-- **Brightness slider** (builds 75x13–75x15; owner's verdict pending): the
+- **Brightness slider** (builds 75x13–75x15; owner-approved in 75x16b): the
   game's gamma setting (1.20 at the left end, 0.80 at the right) is applied
   right before the present as `out = in^(gamma / 1.12)`; the default (80)
   leaves the image untouched and sliding right brightens it.
-- **Options** (builds 75x8–75x16): subtitle language, audio language, PS3 or
-  Xbox button icons, window size and content unlocking, in the game's own
-  menus and in the window's menu bar — see [Options](#options). In 75x15 the
-  new Screen/Unlock lines came out at doubled positions on the owner's
-  screen (the game adds the requested position to the animation element's);
-  build 75x16 sends only the difference and is awaiting the owner's test.
+- **Options** (builds 75x8–75x16b, owner-approved): subtitle language, audio
+  language, PS3 or Xbox button icons, window size, content unlocking and the
+  restart notice — see [Options](#options).
+- **Native rendering resolution** (build 75x18, owner-approved on Dec 26;
+  75x36 adds 960x540): the game keeps its own 1280x720 coordinates and only
+  what reaches D3D12 is scaled — 960x540 (0.75x), 1280x720 or 1920x1080
+  (1.5x). Shadow, reflection and the brightness/blur chains stay at the
+  original size and the shaders are unchanged. In the owner's fight the
+  frame rate held: 27.3–30 fps at 1080p against 28.6–29.7 fps at 720p (GPU
+  ~10 ms per frame).
+- **Versus mode** (builds 75x17v2–75x37). The **Player VS Player** screen —
+  time 90/120 s or infinite, best of 1/3/5 rounds, player 2 = CPU or person,
+  difficulty; defaults 90 s, 3 rounds, CPU, Normal — was owner-approved in
+  75x17v2, and so was the fight screen. In the owner's game the fight
+  against the CPU opens (75x19v2: Shiryu × Shun, no error). Built since,
+  each at its time: rounds, clock and score, the CPU's health bar, its own
+  pause menu and both fighters on the same stats (75x20, 75x21, 75x24,
+  75x28); a real second player on the second controller (75x25); damage at
+  25%, capped at 20% of the health per hit (75x36). While Versus is active,
+  saving and trophies are suspended: they answer "saved" without touching
+  the save.
+- **Poseidon as a playable character in Versus** (75x30–75x35 with the model
+  packages): 48 animations, 2 specials, 74 voice lines in Japanese and in
+  Portuguese, his own portrait, name and effects. The owner's verdicts along
+  the way: portrait approved (75x34); the moves came out right, but without
+  damage (package v5); damage restored (v6); the Circle is OK (v7). His R1
+  aim was reworked in v8 and is untested.
+- **Character looks** (75x22–75x32): a "Visual" option that switches between
+  the game's own models (Battle Sanctuary) and external model packages
+  (Bravos Soldiers, Soldiers' Soul) for the 26 grid characters — 37 forms —
+  with extra armors listed in `formas.txt` and "Mudar Forma" (change form)
+  in the character selection. A model viewer was added in 75x37
+  (untested).
 - **Brazilian Portuguese dubbing** (build 75x11+): an optional, external
   dubbing pack (not distributed here) loaded through the game's own
   patch-data path; anything missing from it falls back to the original
-  Japanese. Owner-approved in game (boots 378–380: `DEMO_00` and `DEMO_02`
-  fully dubbed; without the dubbed movie the original plays).
+  Japanese. Owner-approved in game for the narration movies (boots 378–380:
+  `DEMO_00` and `DEMO_02` fully dubbed; without the dubbed movie the
+  original plays). Since 75x36 it also covers the **battle voices** (1908
+  lines in Portuguese, 70 still in Japanese), and packages v8–v10 add the
+  full dialogue and 341 enemy shouts — these later batches have not yet
+  been heard by the owner in game.
+- **Controllers**: keyboard, two XInput pads (the second one for player 2 in
+  Versus) and a Nintendo Switch Pro read directly over HID (75x26,
+  untested).
 
 **Pending (in the project owner's priority order):**
 
-- Owner's verdict on build **75x16** (compiled Dec 26, 12:38, build exit 0;
-  not yet played): layout of the new lines in the Screen options (8 lines)
-  and in the **Unlock Content** screen (9 lines), the brightness line's
-  arrows, the ES title art — on top of the 75x15 items (brightness in the
-  right direction, **audio** line in the Sound options, remembered window
-  size).
+- Owner's test of builds **75x36/75x37** and packages **v8–v10** (compiled
+  Dec 27, `ninja exit 0`; still marked "not tested in game" in the project's
+  record): 960x540 rendering, Versus damage at 25%, Poseidon's R1 aim, the
+  battle voices in Portuguese, the score and "TIME" notices, the model
+  viewer.
+- Versus, still open: the end of a fight and the return to the menu are not
+  yet proven in game; the CPU's cosmo gauge is cosmetic only; the camera
+  ending up behind the opponent (hypothesis); the same character on both
+  sides has not been studied; some player-2 moves may target player 2
+  themselves.
+- Poseidon: his R1 "works sometimes" (owner, package v7) — the aim rework of
+  v8 awaits the test. Hades waits for Poseidon's two specials.
+- Opening videos separated per look (Battle and Bravos with sound, Alma
+  silent): the return to the game after them is not done yet.
+- Character art: names and titles of 23 characters to be confirmed by the
+  owner, who still has to draw them; then Hades and Fenrir, a new portrait
+  sheet, and Athena last (project plan).
 - Owner's verdict on the **button icons** (PS3/Xbox) and on the optional
   **character color adjustment** (`PS3_COR_GAMA` / `PS3_COR_SAT`).
 - Voice and sound-effect sliders still ignore the in-game Sound menu (the
@@ -122,13 +167,21 @@ internal reports (not included in this repository).
 | Music/voice balance outside cutscenes | In testing | Candidate: fixed 0.30 music; no-rebuild test launcher, owner's ear pending. |
 | Gallery (Galeria) images/subscreens missing | Open | Reported Dec 25; not re-tested after the recent fixes. |
 | Low FPS in heavy scenes (~19–30 fps) | Improved (75x1–75x7) | The bottleneck was the port's video thread, not the game's code: per-use texture checks, the non-indexed draw path, per-vertex copies and scalar vector-float ops. Taurus House stage 14.9 → 29.5 fps (title-bar averages, boots 337 → 340/342). Not verified: other stages, bosses, long sessions. Further tuning stays last, by owner's directive. |
-| Brightness slider had no effect | Fixed (75x13–75x15), owner's verdict pending | `cellVideoOutSetGamma` was stored and never used. The present now applies `out = in^(gamma / 1.12)` (game range: 1.20 at the left end, 0.80 at the right; default 80 = untouched). `test_avconf_gamma` walks the whole bar. |
-| In-game music volume ignored | Fixed (75x13/75x14), owner's verdict pending | The port replaced the music gain with a fixed value. The music is now scaled by the menu value after the leveler, so the voice is untouched. Voice and effect sliders are still ignored (open; needs the owner's go-ahead). |
+| Brightness slider had no effect | Fixed (75x13–75x16b), owner-approved | `cellVideoOutSetGamma` was stored and never used. The present now applies `out = in^(gamma / 1.12)` (game range: 1.20 at the left end, 0.80 at the right; default 80 = untouched). `test_avconf_gamma` walks the whole bar. |
+| In-game music volume ignored | Fixed (75x13/75x14) | The port replaced the music gain with a fixed value. The music is now scaled by the menu value after the leveler, so the voice is untouched. The Sound screen was owner-approved in 75x16b. Voice and effect sliders are still ignored (open; needs the owner's go-ahead). |
 | Seiya's red too dark and contrasted | Optional adjustment (75y1/75y2cor), owner's verdict pending | Cause: the character shader multiplies the texture by itself, darkening the midtones — the game's own math, with no PS3/RPCS3 reference capture to compare. `PS3_COR_GAMA` (> 1 brightens) and `PS3_COR_SAT` (> 1 saturates), range 0.5–2.5, default 1.0 = shader untouched; HUD, sky and scenery excluded. |
-| Interface locked to Japanese audio, PS3 icons and locked content | Done (75x8–75x16) | Subtitle and audio language, PS3/Xbox button icons, unlock content (except DLC), window size — see [Options](#options). |
-| New Screen / Unlock Content lines drawn at doubled positions (75x15) | Fixed (75x16), awaiting owner test | The game adds the requested position to the animation element's (`OPTION.ems`), and in texts the cell offset to the element's; 75x15 sent the final position, and the brightness line lost its arrows. Only the difference is sent now: Screen = 8 lines of 48 px, Unlock = 9 lines of 42 px, all between y 199 and 535 (the Sound screen never had the error). Offline self-test with the real drawing code and the game's position table: 25 cases pass; 75x15 fails them with the same numbers as the owner's captures. |
+| Interface locked to Japanese audio, PS3 icons and locked content | Done (75x8–75x16b) | Subtitle and audio language, PS3/Xbox button icons, unlock content (except DLC), window size — see [Options](#options). |
+| New Screen / Unlock Content lines drawn at doubled positions (75x15) | Fixed (75x16), owner-approved (75x16b) | The game adds the requested position to the animation element's (`OPTION.ems`), and in texts the cell offset to the element's; 75x15 sent the final position, and the brightness line lost its arrows. Only the difference is sent now: Screen = 8 lines of 48 px, Unlock = 9 lines of 42 px, all between y 199 and 535 (the Sound screen never had the error). |
 | Dubbed dialogue lines cut off | Open | The dialogue does not wait for a longer dubbed line: the next one starts ~0.6 s after the end of the *original* line (a line stretched from 3.2 s to 6.3 s was cut at 3.8 s). |
-| Resolution above 720p | Open | The game draws at 1280x720; the in-game Resolution line and the window modes (1x, 2x, fullscreen, 1080p) only scale the image. |
+| Resolution above 720p | Fixed (75x18), owner-approved | Native rendering at 1920x1080: only what reaches D3D12 is scaled; shadow, reflection, brightness and blur keep the original size; shaders unchanged (normalized coordinates). 960x540 added in 75x36 (untested). Fight: 27.3–30 fps at 1080p, 28.6–29.7 fps at 720p, GPU ~10 ms per frame (owner's logs 30–32). |
+| Versus: "start fight" did nothing (75x19) | Fixed (75x19v2) | The hook looked for the save signature at the wrong address (the game loads it from file + 8). Owner's log 34: Shiryu × Shun opens without error. End of fight and return to the menu not yet proven in game. |
+| Versus: no rounds, clock, score or CPU health bar | Done (75x20–75x28), not explicitly judged by the owner | Best of 1/3/5, 90/120 s or infinite, higher health wins, a tie replays the round; CPU health bar top right; own pause menu (no "Try again"/"Record", with "Character selection"); both fighters on the same stats. The stuck clock was fixed in 75x28. |
+| Versus: only one human player | Done (75x25), not explicitly judged by the owner | Start on the second controller hands player 2 the selection; the fight uses the cooperative mode's second player and the moves connect between players. Known limit: moves that read the player structure directly may have player 2 target themselves. |
+| Versus damage too high (owner, package v7) | Fixed (75x36), untested | One round measured (owner's log 36): the player fell in 15 hits (2296 damage added up), the CPU lost 12% in 28 hits. Damage is now 25% of the game's, capped at 20% of the health per hit: the biggest hit seen, 433–519 of 1000, becomes 108–130. |
+| Poseidon's specials fired Aiolos' thunder and arrow (75x34) | Fixed (75x35 + packages v5–v8) | Own effects, trident and selection pose; 48 animations, 2 specials, 74 lines in Japanese and Portuguese. Owner: portrait approved (75x34), moves right (v5), damage (v6), Circle OK (v7); R1 "works sometimes" — aim reworked in v8, untested. |
+| Only one character look | Done (75x22–75x32), owner's test pending | "Visual" option: Battle Sanctuary / Bravos Soldiers / Soldiers' Soul; 26 characters, 37 forms; extra armors via `formas.txt`; "Mudar Forma" in the selection. The model packages are external (see [Options](#options)). |
+| Battle voices only in Japanese | Done (75x36 + package v8), not yet heard by the owner | 1908 lines in Portuguese, 70 still in Japanese (26 fighters); package v10 adds 341 enemy shouts. |
+| Switch Pro controller not detected as a gamepad | Implemented (75x26), untested | Read directly over HID (USB or Bluetooth) when it does not show up as XInput; it only takes a slot if the same input does not also arrive via XInput within 100 ms, so one controller never becomes two. On the owner's PC the Switch Pro showed up only as "disconnected" that day, so the direct path was never exercised. |
 
 ---
 
@@ -196,31 +249,41 @@ game\build_opt\SaintSeiyaRecomp.exe EBOOT.elf
   anymore: the shunt was removed in 75w1 (it was the crash cause).
 - Keyboard controls (synthetic pad reader): arrows = d-pad, `Z`/`X`/`A`/`S` =
   ✕/○/□/△, `Q`/`W` = L1/R1, `1`/`2` = L2/R2, `Enter` = START, `Tab` = SELECT.
+- Controllers: XInput pads in the first two slots (the second one is player 2
+  in Versus; Start on it hands player 2 the selection) and a Nintendo Switch
+  Pro read directly over HID when it does not show up as XInput (75x26,
+  untested).
+- Window keys: `F9` restarts the game, `F11` toggles fullscreen.
 
 ---
 
 ## Options
 
-Since builds 75x8–75x16 the choices are made in the game's own menus and in
-the window's menu bar (labels in Portuguese); they persist in
-`port_opcoes.ini`, in the folder the game is launched from (next to
-`./gamedata`).
+The choices are made in the game's own menus and in the window's menu bar
+(labels in Portuguese); they persist in `port_opcoes.ini`, in the folder the
+game is launched from (next to `./gamedata`).
 
-The in-game screens themselves (new option lines, the Unlock Content screen)
-are hooks patched into the lifted game code, which is derived from the game
-binary and is not tracked here; this repository carries their runtime side:
-`game/port_opcoes.h`, `runtime/ppu/ppu_fs.cpp` and the menu bar in
-`libs/video/rsx_d3d12_backend.c`.
+The in-game screens and the game-rule changes — the new option screens, the
+Unlock Content screen, the whole Versus mode (rounds, clock, opponent,
+damage rules) and the form switching — are hooks patched into the lifted
+game code, which is derived from the game binary and is not tracked here.
+This repository carries their runtime side: `game/port_opcoes.h`,
+`runtime/ppu/ppu_fs.cpp`, the menu bar and the rendering in
+`libs/video/rsx_d3d12_backend.c`, and the save/trophy suspension of Versus
+in `libs/system/cellSaveData.c` and `libs/network/sceNpTrophy.c`.
 
 | Where | Option | Notes |
 |---|---|---|
 | Game menu: Options → Screen, or menu bar: *Idioma* (Language) | Subtitles: EN, FR, ES, PT, IT (menu bar also: automatic = Windows language) | Texts and art only load at startup, so a language change restarts the game. |
-| Game menu: Options → Screen | Resolution | Switches the window size (1x, 2x, fullscreen, 1080p) at once; the choice is remembered (`janela=`). |
+| Game menu: Options → Screen | Resolution: 540p, 720p, 1080p | Native rendering resolution (`render=` in the ini), applied at the next launch; the window follows. |
 | Game menu: Options → Sound | Audio: Japanese (default) or Brazilian Portuguese | Brazilian Portuguese needs the external dubbing pack (below) and applies at the next launch. The music slider is honored; voice and effect sliders are not yet. |
+| Game menu: Options → Game Options (*Opções de Jogo*) | Visual: Battle Sanctuary, Bravos Soldiers, Soldiers' Soul | Character models for Story Mode, taken from the external model package (below); an unknown value or a package without models falls back to the game's own. |
+| Game menu: Modo Versus → Player VS Player | Time (90 s, 120 s, infinite), rounds (1, 3, 5), player 2 (CPU, person), difficulty | Defaults: 90 s, 3 rounds, CPU, Normal. Keys `pvp_tempo`, `pvp_rounds`, `pvp_player2`, `pvp_dificuldade`. |
 | Game menu: Unlock Content (*Liberar Conteúdo*), or menu bar: *Personagens* (Characters) | Unlock everything except DLC: characters and costumes, sagas, difficulties, special moves, gallery, stages, trophies | Applied at the next startup, before the game opens the save, after an automatic backup (`gamedata/SAVEDATA_antes_*.bak`, `gamedata/TROFEUS_antes_*.bak`). |
+| Menu bar: *Jogo* (Game) | Restart game (`F9`), Exit | |
+| Menu bar: *Janela* (Window) | 1:1, 1080p (bigger window), 2x, fullscreen (`F11`) | The window size is remembered (`janela=`). The game draws at 1280x720 and the result is scaled to the render resolution. |
 | Menu bar: *Botões* (Buttons) | PS3 or Xbox button icons | Icons only — the controls do not change. The Xbox set comes from the external icon pack (below); without it the PS3 icons stay. |
 | Menu bar: *Shaders* | Prepare shaders (on by default) | Compiles the game's on-disc shader programs into the shader cache at startup, on 8 low-priority threads (~45 s and ~14 MB from scratch, progress in the title bar). `port_shaders.ini`, `[port] preparar=0`, turns it off; `PS3_SHADER_PREP=0/1` overrides the file. |
-| Menu bar: window size | 1x, 2x, fullscreen, 1080p | The game renders at 1280x720: "1080p" only stretches the image. |
 
 The following content is **external and optional**: none of it is in this
 repository, and each has a fallback when absent. Paths are relative to the
@@ -231,13 +294,22 @@ folder the game is launched from (`game/build_opt` here).
   a valid `patch_data.cpk`; `PS3_PTBR_DIR` points elsewhere. Voice banks and
   dubbed movies (`resource/movie/*.usm`) missing from it play in the
   original Japanese.
-- **Button icons and title art**: `../../../../arte/botoes/xbox.pac` and
-  `../../../../arte/titulos_novos/*.dxt5` (Unlock Content title, PT and ES).
-  Without them: PS3 icons and the provisional title.
+- **Character model packages** (models from other *Saint Seiya* games — the
+  owner's personal work; nothing is distributed here):
+  `../../../../visuais/preparo_forma/{todos,bravos_alma,bravos}[_ptbr]/patch_data.cpk`;
+  the first folder that exists wins, and `_ptbr` is the package combined
+  with the dubbing. `PS3_FORMAS_DIR` points elsewhere. A `formas.txt` next
+  to the package lists extra armors (`code;costume;letter;name PT;name ES`).
+- **Button icons, titles and Versus art**: `../../../../arte/botoes/xbox.pac`,
+  `../../../../arte/titulo_idioma/titulo_*.dxt5`, `../../../../arte/versus/`
+  and `../../../../arte/poseidon/`. Without them: PS3 icons and the
+  provisional titles.
 
-Optional color adjustment for the characters (owner's verdict pending):
-`PS3_COR_GAMA` (> 1 brightens) and `PS3_COR_SAT` (> 1 saturates), range
-0.5–2.5, default 1.0 = shader untouched; HUD, sky and scenery are excluded.
+Other variables: `PS3_LINHA_POSEIDON=0` removes Poseidon's row from the
+Versus selection. Optional color adjustment for the characters (owner's
+verdict pending): `PS3_COR_GAMA` (> 1 brightens) and `PS3_COR_SAT`
+(> 1 saturates), range 0.5–2.5, default 1.0 = shader untouched; HUD, sky
+and scenery are excluded.
 
 ---
 
@@ -245,9 +317,9 @@ Optional color adjustment for the characters (owner's verdict pending):
 
 | Path | What it is |
 |---|---|
-| `game/` | Main program + build (CMake/Ninja, `build_opt/`); `port_opcoes.h` = user options, unlock routine, dubbing/icon pack hookup |
-| `libs/` | HLE stubs: `audio/cellAudio.c` (AGC, mixing), `video/cellGcmSys.c`, `video/rsx_d3d12_backend.c` (D3D12 backend, menu bar, brightness pass), `video/rsx_d3d12_preparo.h` (startup shader preparation), `misc/cellAvconfExt.c` (gamma), `font/cellFont.c` |
-| `runtime/ppu/` | Guest runtime: memory (`ppu_memory.h`), loader/audio gains (`ppu_loader.cpp`), file system with in-memory overlays for icons, titles and dubbing (`ppu_fs.cpp`), syscalls |
+| `game/` | Main program + build (CMake/Ninja, `build_opt/`); `port_opcoes.h` = user options (language, audio, visual, Versus, window), unlock routine, model package/dubbing/icon hookup |
+| `libs/` | HLE stubs: `audio/cellAudio.c` (AGC, mixing), `video/cellGcmSys.c`, `video/rsx_d3d12_backend.c` (D3D12 backend, menu bar, native resolution, brightness pass), `video/rsx_d3d12_preparo.h` (startup shader preparation), `misc/cellAvconfExt.c` (gamma), `input/cellPad.c` and `input/pad_switch_pro.h` (pads; Switch Pro over HID), `system/cellSaveData.c` and `network/sceNpTrophy.c` (Versus save/trophy suspension), `font/cellFont.c` |
+| `runtime/ppu/` | Guest runtime: memory (`ppu_memory.h`), loader/audio gains (`ppu_loader.cpp`), file system with in-memory overlays for icons, titles, model packages and dubbing (`ppu_fs.cpp`), syscalls |
 | `runtime/spu/` | CRI Atom SPU jobs: DMA and traces (`spu_dma.h`), `spurs_job.c` |
 | `tools/` | `ppu_lifter.py` and analysis utilities |
 | `lift/` (not tracked) | Lifter output (derived from the game binary) |
