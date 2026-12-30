@@ -1,8 +1,9 @@
 # Saint Seiya PS3Recomp BLUS31004
 
-A **personal, in-development PC port** of *Saint Seiya: Sanctuary Battle*
-(Os Cavaleiros do Zodíaco: Batalha do Santuário, BLUS31004, PS3) to Windows,
-using **static recompilation** — the game's PowerPC code is translated to
+A **personal, in-development port** of *Saint Seiya: Sanctuary Battle*
+(Os Cavaleiros do Zodíaco: Batalha do Santuário, BLUS31004, PS3) to **Windows**,
+with an **experimental Nintendo Switch homebrew build**, using
+**static recompilation** — the game's PowerPC code is translated to
 C/C++ ahead of time and compiled natively. **This is not an emulator.**
 
 The engine behind this port is
@@ -17,7 +18,86 @@ The upstream README is preserved at [README_UPSTREAM.md](README_UPSTREAM.md).
 
 ---
 
-## Progress (Dec 27, 2026, build 75x37)
+## Progress (Dec 30, 2026, build 75x61)
+
+Since the previous update (Dec 27, build 75x37) the owner's local builds
+gained a much larger Versus roster, extra looks, 2.5D battles, stage
+selection and a Nintendo Switch build. **None of it is distributed here and
+no release binaries are provided**: this repository offers source code and
+build instructions (see [Building](#building)). The imported fighters are
+built with the owner's tools from his own copies of the other Saint Seiya
+games, and the model and dubbing packages are optional external files.
+
+### Platforms
+
+- **Windows PC (D3D12) — available as source.** Boots to gameplay with
+  cutscenes and audio, native 960x540 / 720p / 1080p rendering, ~27–30 fps in
+  the owner's tested fights. You compile it yourself from your own disc.
+- **Nintendo Switch — experimental, not yet distributed.** The same port runs
+  as a homebrew `.nro` (devkitA64/libnx, deko3d renderer, precompiled shaders
+  on the SD card) on a homebrew-enabled console and in the Eden emulator:
+  ~30 fps in Versus, ~18–26 fps in story-mode combat, 720p in handheld mode.
+  This build is personal: its source, packages and instructions are not
+  published yet, and the tool that would let other players recompile from
+  their own disc is still to be written.
+
+### Battle mode: Versus
+
+- **Versus mode** (owner-approved): Player VS Player screen, 90/120 seconds
+  or infinite, best of 1/3/5, player 2 human or CPU.
+- **2.5D Versus** (owner-approved, can be turned off) and **stage selection**
+  after both fighters are chosen: the game's 22 stages plus imported Soul of
+  Gold stages.
+- **Extra looks** ("Mudar Forma" and the Visual option) and a **model
+  viewer**: extra armors from the other games and external models (Tenma
+  V1/V2, Hyoga "Midgar", Seiya "Tekaihen", Siegfried without armor), with
+  anime-accurate colors.
+- **Brazilian Portuguese battle voices**: external dubbing pack (not
+  distributed); the imported fighters use the official Soldiers' Soul
+  Brazilian Portuguese audio.
+
+### Characters beyond the original roster
+
+The selection screen goes from 26 to 54 lines. Each extra fighter is
+"worn" by an original one (rules, buttons and AI come from the base
+fighter), while model, animations, specials, effects and voice come from
+the source. Status is the owner's in-game validation as recorded in the
+project notes; every imported fighter passed the out-of-game test battery
+(timing, range, colliders, voice), which is not the same as in-game
+validation.
+
+| Fighter | Source | Built on | Status |
+|---|---|---|---|
+| Poseidon | Brave Soldiers | Aiolos | **Owner-approved** |
+| Hades | Brave Soldiers | Aiolia | Playable, specials hurt; some particles missing (open) |
+| Athena | Brave Soldiers | Shaka | Playable, with a Saori look; some particles missing (open) |
+| Tenma | external model | Seiya | In selection; latest face fix awaiting test |
+| Alberich | Soldiers' Soul | Aiolos | Loads in Versus; per-fighter in-game verdict pending |
+| Bud (Bado) | Soldiers' Soul | Hyoga | Same |
+| Fenrir | Soldiers' Soul | Deathmask | Same |
+| Hagen | Soldiers' Soul | Shaka | Same |
+| Hilda | Soldiers' Soul | Aphrodite | Same |
+| Mime | Soldiers' Soul | Shun | Same |
+| Siegfried | Soldiers' Soul | Ikki | Same |
+| Syd (Shido) | Soldiers' Soul | Mu | Same |
+| Thor | Soldiers' Soul | Aiolos | Same |
+| Isaak | Brave Soldiers | Hyoga | Added in a later build; in-game verdict pending |
+| Krishna, Hypnos, Thanatos, Io, Orpheus, Aiacos, Bian, Ichi, Kasa | Brave Soldiers | Aiolia | Added in a later build; in-game verdict pending (Hypnos portrait provisional) |
+| Minos, Shion | Brave Soldiers | Shun, Mu | Added in a later build; in-game verdict pending |
+| Giste | custom | Shina | Selectable; CPU-opponent fix awaiting test |
+
+### Known issues added since Dec 27
+
+- Missing particles on Hades' and Athena's specials (drawn with a null
+  vertex program); cause under investigation.
+- Alberich's second special has a short reach, faithful to the source game
+  (the base fighter's went much farther); under evaluation.
+- Switch console: black floor in one Versus arena; story-mode combat at
+  18–26 fps.
+- The runtime sources for builds after 75x37 are not pushed to this
+  repository yet; the features above correspond to the owner's local build.
+
+### Earlier progress — Dec 27, 2026, build 75x37
 
 **The game is playable** (owner's words): boots reach in-engine battles
 (Seiya × Mu, health bar and dialogue) cleanly, the cutscenes have proper
