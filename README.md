@@ -1,415 +1,447 @@
-# Saint Seiya PS3Recomp BLUS31004
+# Saint Seiya: Sanctuary Battle — PC and Nintendo Switch port
 
-A **personal, in-development port** of *Saint Seiya: Sanctuary Battle*
-(Os Cavaleiros do Zodíaco: Batalha do Santuário, BLUS31004, PS3) to **Windows**,
-with an **experimental Nintendo Switch homebrew build**, using
-**static recompilation** — the game's PowerPC code is translated to
-C/C++ ahead of time and compiled natively. **This is not an emulator.**
+**English** | [Português (Brasil)](README.pt-BR.md)
 
-The engine behind this port is
-[ps3recomp](https://github.com/sp00nznet/ps3recomp) (MIT, by sp00nznet /
-Ned Heller): runtime libraries, HLE stubs for `cellAudio`/`cellGcm`/`cellFont`/
-SPURS, and the PPU→C lifter. This repository contains the **runtime
-modifications and fixes made for this specific game** (75+ days of work).
-The upstream README is preserved at [README_UPSTREAM.md](README_UPSTREAM.md).
+By [@jcdark](https://github.com/jcdark) · [github.com/jcdark/Saint-Seiya-PS3Recomp-BLUS31004](https://github.com/jcdark/Saint-Seiya-PS3Recomp-BLUS31004)
 
-> **This repository contains NO game content.** You need your own copy of the
-> BLUS31004 disc. See [Building](#building).
+A personal, in-development native port of the PS3 game *Saint Seiya: Sanctuary Battle* (BLUS31004) to **Windows**, with a **Nintendo Switch homebrew** build. The game's PowerPC code is translated to C++ ahead of time and compiled for each machine. **This is not an emulator.**
 
----
+![Mestre Ares fighting in Versus mode](docs/screenshots/fight-mestre-ares.jpg)
 
-## Progress (Dec 30, 2026, build 75x61)
+> **No game content is in this repository**, apart from the screenshots on this page. There are no ready-made downloads either: you need your own copy of the disc. Read [What you can build from this repository](#what-you-can-build-from-this-repository) before you start.
 
-Since the previous update (Dec 27, build 75x37) the owner's local builds
-gained a much larger Versus roster, extra looks, 2.5D battles, stage
-selection and a Nintendo Switch build. **None of it is distributed here and
-no release binaries are provided**: this repository offers source code and
-build instructions (see [Building](#building)). The imported fighters are
-built with the owner's tools from his own copies of the other Saint Seiya
-games, and the model and dubbing packages are optional external files.
+## Contents
 
-### Platforms
+- [What the project does](#what-the-project-does)
+- [Characters and skins](#characters-and-skins)
+- [What you can build from this repository](#what-you-can-build-from-this-repository)
+- [Build for Windows](#build-for-windows)
+- [Build for Nintendo Switch](#build-for-nintendo-switch)
+- [Character Creator](#character-creator)
+- [Install a new character](#install-a-new-character)
+- [Play with it in Versus mode](#play-with-it-in-versus-mode)
+- [The recompiler app](#the-recompiler-app)
+- [Controls](#controls)
+- [Known issues](#known-issues)
+- [Repository layout](#repository-layout)
+- [License and credits](#license-and-credits)
 
-- **Windows PC (D3D12) — available as source.** Boots to gameplay with
-  cutscenes and audio, native 960x540 / 720p / 1080p rendering, ~27–30 fps in
-  the owner's tested fights. You compile it yourself from your own disc.
-- **Nintendo Switch — experimental, not yet distributed.** The same port runs
-  as a homebrew `.nro` (devkitA64/libnx, deko3d renderer, precompiled shaders
-  on the SD card) on a homebrew-enabled console and in the Eden emulator:
-  ~30 fps in Versus, ~18–26 fps in story-mode combat, 720p in handheld mode.
-  This build is personal: its source, packages and instructions are not
-  published yet, and the tool that would let other players recompile from
-  their own disc is still to be written.
+## What the project does
 
-### Battle mode: Versus
+| | Windows | Nintendo Switch |
+|---|---|---|
+| Status | Playable | Playable, experimental |
+| Video | Direct3D 12 | deko3d |
+| Resolution | 540p, 720p or 1080p | 720p |
+| Frame rate | 30 or 60 fps | 30 fps target; heavy Story Mode scenes run at about 18–26 fps |
+| Newest fighters (the ten restored from the disc) | Yes | Not yet |
+| Characters made in the Character Creator | Yes | Not yet |
 
-- **Versus mode** (owner-approved): Player VS Player screen, 90/120 seconds
-  or infinite, best of 1/3/5, player 2 human or CPU.
-- **2.5D Versus** (owner-approved, can be turned off) and **stage selection**
-  after both fighters are chosen: the game's 22 stages plus imported Soul of
-  Gold stages.
-- **Extra looks** ("Mudar Forma" and the Visual option) and a **model
-  viewer**: extra armors from the other games and external models (Tenma
-  V1/V2, Hyoga "Midgar", Seiya "Tekaihen", Siegfried without armor), with
-  anime-accurate colors.
-- **Brazilian Portuguese battle voices**: external dubbing pack (not
-  distributed); the imported fighters use the official Soldiers' Soul
-  Brazilian Portuguese audio.
+**Added to the original game**
 
-### Characters beyond the original roster
+- **1080p and 60 fps on Windows.** 1080p is real rendering, not an enlarged picture. The game's logic runs at 30 fps, so the 60 fps option draws an in-between frame for each pair. In the test at 1080p it held 60 fps in the menus and 52–59 in fights. Some scenes stay at 30.
+- **Versus mode**, which the original game does not have: against the CPU or a second player, with a choice of time, rounds, difficulty, and 3D or 2.5D camera.
+- **Stage selection** with 52 stages: 16 from the game and 36 brought from *Brave Soldiers* and *Soldiers' Soul*.
+- **63 fighters** in the selection screen, up from 26, and extra skins for most of the originals.
+- **Models from three games.** The *Visual* option switches the original cast between the *Sanctuary Battle*, *Brave Soldiers* and *Soldiers' Soul* models.
+- **Character Creator**: turns a 3D model into a playable fighter.
+- **Brazilian Portuguese voices**, both official lines from *Soldiers' Soul* and lines dubbed for this project.
+- **More options**: subtitle and voice language, PlayStation or Xbox button icons, unlock all content, model viewer, brightness, window size, and shader preparation to avoid stutter.
 
-The selection screen goes from 26 to 54 lines. Each extra fighter is
-"worn" by an original one (rules, buttons and AI come from the base
-fighter), while model, animations, specials, effects and voice come from
-the source. Status is the owner's in-game validation as recorded in the
-project notes; every imported fighter passed the out-of-game test battery
-(timing, range, colliders, voice), which is not the same as in-game
-validation.
+| Versus options | Stage selection |
+|---|---|
+| ![Versus mode options](docs/screenshots/versus-options.jpg) | ![Stage selection](docs/screenshots/stage-select.jpg) |
 
-| Fighter | Source | Built on | Status |
+| Seiya in the selection screen | Cassios, restored from the disc |
+|---|---|
+| ![Seiya in character selection](docs/screenshots/select-seiya.jpg) | ![Cassios in character selection](docs/screenshots/select-cassius.jpg) |
+
+| Seiya against Cassios | Main menu |
+|---|---|
+| ![Seiya against Cassios](docs/screenshots/fight-seiya-cassius.jpg) | ![Main menu](docs/screenshots/game-menu.jpg) |
+
+| Title screen | Pause menu in Versus mode |
+|---|---|
+| ![Title screen](docs/screenshots/game-title.jpg) | ![Versus pause menu](docs/screenshots/versus-pause.jpg) |
+
+**On the Switch**
+
+| Selection, on the console | Stage selection, on the console |
+|---|---|
+| ![Selection screen on the Switch](docs/screenshots/switch-console-select.jpg) | ![Stage selection on the Switch](docs/screenshots/switch-console-stage.jpg) |
+
+| Shoko, in the Eden emulator | Shoko fighting, in the Eden emulator |
+|---|---|
+| ![Shoko in the selection screen](docs/screenshots/switch-select-shoko.jpg) | ![Shoko fighting](docs/screenshots/switch-fight-shoko.jpg) |
+
+The history of the port, with measurements and the full bug tracker up to December 30, is in [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## Characters and skins
+
+The Windows version has **63 fighters**: 26 original and 37 added. Nothing from the other games is distributed here.
+
+### Original fighters
+
+Each one can also use its *Brave Soldiers* and *Soldiers' Soul* models. Those two model sets are not counted below.
+
+| Fighter | Costumes on the disc | Skins added | Total |
 |---|---|---|---|
-| Poseidon | Brave Soldiers | Aiolos | **Owner-approved** |
-| Hades | Brave Soldiers | Aiolia | Playable, specials hurt; some particles missing (open) |
-| Athena | Brave Soldiers | Shaka | Playable, with a Saori look; some particles missing (open) |
-| Tenma | external model | Seiya | In selection; latest face fix awaiting test |
-| Alberich | Soldiers' Soul | Aiolos | Loads in Versus; per-fighter in-game verdict pending |
-| Bud (Bado) | Soldiers' Soul | Hyoga | Same |
-| Fenrir | Soldiers' Soul | Deathmask | Same |
-| Hagen | Soldiers' Soul | Shaka | Same |
-| Hilda | Soldiers' Soul | Aphrodite | Same |
-| Mime | Soldiers' Soul | Shun | Same |
-| Siegfried | Soldiers' Soul | Ikki | Same |
-| Syd (Shido) | Soldiers' Soul | Mu | Same |
-| Thor | Soldiers' Soul | Aiolos | Same |
-| Isaak | Brave Soldiers | Hyoga | Added in a later build; in-game verdict pending |
-| Krishna, Hypnos, Thanatos, Io, Orpheus, Aiacos, Bian, Ichi, Kasa | Brave Soldiers | Aiolia | Added in a later build; in-game verdict pending (Hypnos portrait provisional) |
-| Minos, Shion | Brave Soldiers | Shun, Mu | Added in a later build; in-game verdict pending |
-| Giste | custom | Shina | Selectable; CPU-opponent fix awaiting test |
+| Seiya | 6 | 10 | **16** |
+| Shiryu | 6 | 8 | **14** |
+| Hyoga | 5 | 11 | **16** |
+| Shun | 5 | 8 | **13** |
+| Ikki | 5 | 8 | **13** |
+| Jabu | 1 | 0 | **1** |
+| Marin | 1 | 3 | **4** |
+| Shina | 1 | 3 | **4** |
+| Jamian | 1 | 0 | **1** |
+| Mu | 1 | 3 | **4** |
+| Aldebaran | 1 | 2 | **3** |
+| Saga | 2 | 3 | **5** |
+| Deathmask | 2 | 3 | **5** |
+| Aiolia | 1 | 3 | **4** |
+| Shaka | 1 | 2 | **3** |
+| Dohko | 1 | 1 | **2** |
+| Milo | 1 | 2 | **3** |
+| Aiolos | 2 | 2 | **4** |
+| Shura | 1 | 4 | **5** |
+| Camus | 1 | 4 | **5** |
+| Aphrodite | 1 | 3 | **4** |
+| Kanon | 1 | 3 | **4** |
+| Sorrento | 1 | 0 | **1** |
+| Rhadamanthys | 1 | 0 | **1** |
+| Sagittarius Seiya | 1 | 1 | **2** |
+| Odin Seiya | 1 | 0 | **1** |
 
-### Known issues added since Dec 27
+Two of the added skins were made for this project: Seiya "Tekaihen" and Hyoga "Midgar". The others come from *Soldiers' Soul*.
 
-- Missing particles on Hades' and Athena's specials (drawn with a null
-  vertex program); cause under investigation.
-- Alberich's second special has a short reach, faithful to the source game
-  (the base fighter's went much farther); under evaluation.
-- Switch console: black floor in one Versus arena; story-mode combat at
-  18–26 fps.
-- The runtime sources for builds after 75x37 are not pushed to this
-  repository yet; the features above correspond to the owner's local build.
+### Added fighters
 
-### Earlier progress — Dec 27, 2026, build 75x37
+- **Made for this project:** a new 3D model adapted to the game.
+- **Migrated:** brought from another Saint Seiya game.
+- **Restored:** already on the *Sanctuary Battle* disc, but not playable in the original game.
 
-**The game is playable** (owner's words): boots reach in-engine battles
-(Seiya × Mu, health bar and dialogue) cleanly, the cutscenes have proper
-video and audio, the 3D render colors are correct and the tested stage runs
-at ~29 fps. On top of that, the port now renders natively up to 1920x1080
-and has its own **Versus mode**.
+Every added fighter plays on top of an original one, which provides the rules and the CPU's behavior.
 
-**Working:**
+| Fighter | How it got here | Source | Built on | Skins | Notes |
+|---|---|---|---|---|---|
+| Tenma | Made for this project | Own 3D model | Seiya | 2 | Looks: V1 and V2 |
+| Shoko | Made for this project | Own 3D model | Seiya | 1 |  |
+| Geist | Made for this project | Own 3D model | Shina | 1 |  |
+| Alberich | Migrated | Soldiers' Soul | Aiolos | 1 | Second special has a short reach, as in the source game |
+| Bud | Migrated | Soldiers' Soul | Hyoga | 1 |  |
+| Fenrir | Migrated | Soldiers' Soul | Deathmask | 1 |  |
+| Hagen | Migrated | Soldiers' Soul | Shaka | 1 |  |
+| Hilda | Migrated | Soldiers' Soul | Aphrodite | 1 |  |
+| Mime | Migrated | Soldiers' Soul | Shun | 1 |  |
+| Siegfried | Migrated | Soldiers' Soul | Ikki | 2 | Second look, without armor, made for this project |
+| Syd | Migrated | Soldiers' Soul | Mu | 1 |  |
+| Thor | Migrated | Soldiers' Soul | Aiolos | 1 |  |
+| Poseidon | Migrated | Brave Soldiers | Aiolos | 1 | Playtested and approved |
+| Hades | Migrated | Brave Soldiers | Aiolia | 1 | Some special-move particles missing |
+| Athena | Migrated | Brave Soldiers | Shaka | 2 | Second look: Saori (personal build only). Some particles missing |
+| Isaak | Migrated | Brave Soldiers | Hyoga | 1 | Some particles missing |
+| Krishna | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Hypnos | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Thanatos | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Io | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Orpheus | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Aiacos | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Bian | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Ichi | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Kasa | Migrated | Brave Soldiers | Aiolia | 1 |  |
+| Minos | Migrated | Brave Soldiers | Shun | 1 |  |
+| Shion | Migrated | Brave Soldiers | Mu | 1 |  |
+| Black Pegasus | Restored | *Sanctuary Battle* disc | Seiya | 1 |  |
+| Black Dragon | Restored | *Sanctuary Battle* disc | Shiryu | 1 |  |
+| Black Swan | Restored | *Sanctuary Battle* disc | Hyoga | 1 |  |
+| Black Andromeda | Restored | *Sanctuary Battle* disc | Shun | 1 |  |
+| Black Phoenix | Restored | *Sanctuary Battle* disc | Ikki | 1 |  |
+| Black Eagle | Restored | *Sanctuary Battle* disc | Marin | 1 |  |
+| Black Cobra | Restored | *Sanctuary Battle* disc | Shina | 1 |  |
+| Misty | Restored | *Sanctuary Battle* disc | Mu | 1 | Uses Poseidon's moves, so it also needs Brave Soldiers |
+| Black Lizard | Restored | *Sanctuary Battle* disc | Mu | 1 | Uses Poseidon's moves, so it also needs Brave Soldiers |
+| Cassios | Restored | *Sanctuary Battle* disc | Aldebaran | 1 |  |
 
-- Full boot up to **gameplay**: title screen with music and video, navigable
-  menu, cutscenes with video and audio, in-engine battles.
-- **3D render colors correct** (owner-confirmed, build 75w1): the PSO cache
-  key ignored fragment-program constants (every draw received the first
-  draw's lighting), and shadow depth textures were discarded on bind (the
-  whole scene rendered inside shadow). Constants are now part of the draw
-  state and shadows use depth comparison.
-- **Mesh holes and loud looped ambience fixed** (build 75w2, owner-approved
-  Dec 26: the audio error is gone, the graphics improved).
-- Audio: background music, sound effects, movies with audio, **narrator
-  voice in cutscenes** (stream-set classification, build 75u11) and cutscene
-  music at fixed 0.30 gain (build 75u12) — both owner-approved by ear.
-  **Menu music volume honored** (build 75x13/75x14): applied after the
-  leveler, so the voice is untouched.
-- **Performance** (builds 75x1–75x7): the ~15 fps floor was the port's own
-  video thread, not the game's code — textures are checked once per batch,
-  non-indexed draws take the indexed path (a 256-vertex batch becomes one
-  draw), vertices are copied once each and the vector float ops use FMA3.
-  Taurus House stage: 14.9 fps (75w2) → 29.5 fps (75x6/75x7). It also fixes
-  bars, subtitles and brightness vanishing while walking in the stage (the
-  frame was hitting `MAX_VERTICES`).
-- Stability: the crash at fight start / ~3-min aborts had a single root
-  cause — the silent "audio shunt" client was writing 256 B per block over
-  a guest vtable table. It was removed (build 75w1); boot 336 ran 240 s
-  clean to the battle.
-- Stalls: the disk shader bytecode cache brought the longest scene stall
-  from 3.25 s to 0.33 s (boots 333 → 335). The optional **shader
-  preparation** (build 75sh2) compiles the game's on-disc shader programs
-  into that cache at startup: same scene, empty cache, longest pause
-  2.56 s → 0.21 s, 94 shaders compiled during play → 1 (hit rate 93/94).
-- **Brightness slider** (builds 75x13–75x15; owner-approved in 75x16b): the
-  game's gamma setting (1.20 at the left end, 0.80 at the right) is applied
-  right before the present as `out = in^(gamma / 1.12)`; the default (80)
-  leaves the image untouched and sliding right brightens it.
-- **Options** (builds 75x8–75x16b, owner-approved): subtitle language, audio
-  language, PS3 or Xbox button icons, window size, content unlocking and the
-  restart notice — see [Options](#options).
-- **Native rendering resolution** (build 75x18, owner-approved on Dec 26;
-  75x36 adds 960x540): the game keeps its own 1280x720 coordinates and only
-  what reaches D3D12 is scaled — 960x540 (0.75x), 1280x720 or 1920x1080
-  (1.5x). Shadow, reflection and the brightness/blur chains stay at the
-  original size and the shaders are unchanged. In the owner's fight the
-  frame rate held: 27.3–30 fps at 1080p against 28.6–29.7 fps at 720p (GPU
-  ~10 ms per frame).
-- **Versus mode** (builds 75x17v2–75x37). The **Player VS Player** screen —
-  time 90/120 s or infinite, best of 1/3/5 rounds, player 2 = CPU or person,
-  difficulty; defaults 90 s, 3 rounds, CPU, Normal — was owner-approved in
-  75x17v2, and so was the fight screen. In the owner's game the fight
-  against the CPU opens (75x19v2: Shiryu × Shun, no error). Built since,
-  each at its time: rounds, clock and score, the CPU's health bar, its own
-  pause menu and both fighters on the same stats (75x20, 75x21, 75x24,
-  75x28); a real second player on the second controller (75x25); damage at
-  25%, capped at 20% of the health per hit (75x36). While Versus is active,
-  saving and trophies are suspended: they answer "saved" without touching
-  the save.
-- **Poseidon as a playable character in Versus** (75x30–75x35 with the model
-  packages): 48 animations, 2 specials, 74 voice lines in Japanese and in
-  Portuguese, his own portrait, name and effects. The owner's verdicts along
-  the way: portrait approved (75x34); the moves came out right, but without
-  damage (package v5); damage restored (v6); the Circle is OK (v7). His R1
-  aim was reworked in v8 and is untested.
-- **Character looks** (75x22–75x32): a "Visual" option that switches between
-  the game's own models (Battle Sanctuary) and external model packages
-  (Bravos Soldiers, Soldiers' Soul) for the 26 grid characters — 37 forms —
-  with extra armors listed in `formas.txt` and "Mudar Forma" (change form)
-  in the character selection. A model viewer was added in 75x37
-  (untested).
-- **Brazilian Portuguese dubbing** (build 75x11+): an optional, external
-  dubbing pack (not distributed here) loaded through the game's own
-  patch-data path; anything missing from it falls back to the original
-  Japanese. Owner-approved in game for the narration movies (boots 378–380:
-  `DEMO_00` and `DEMO_02` fully dubbed; without the dubbed movie the
-  original plays). Since 75x36 it also covers the **battle voices** (1908
-  lines in Portuguese, 70 still in Japanese), and packages v8–v10 add the
-  full dialogue and 341 enemy shouts — these later batches have not yet
-  been heard by the owner in game.
-- **Controllers**: keyboard, two XInput pads (the second one for player 2 in
-  Versus) and a Nintendo Switch Pro read directly over HID (75x26,
-  untested).
+Poseidon is the only added fighter with a complete, approved playtest. The others pass the automatic checks, but most still need a full playtest.
 
-**Pending (in the project owner's priority order):**
+**Mestre Ares**, shown on this page, is an example made with the Character Creator. It is not counted in the 63.
 
-- Owner's test of builds **75x36/75x37** and packages **v8–v10** (compiled
-  Dec 27, `ninja exit 0`; still marked "not tested in game" in the project's
-  record): 960x540 rendering, Versus damage at 25%, Poseidon's R1 aim, the
-  battle voices in Portuguese, the score and "TIME" notices, the model
-  viewer.
-- Versus, still open: the end of a fight and the return to the menu are not
-  yet proven in game; the CPU's cosmo gauge is cosmetic only; the camera
-  ending up behind the opponent (hypothesis); the same character on both
-  sides has not been studied; some player-2 moves may target player 2
-  themselves.
-- Poseidon: his R1 "works sometimes" (owner, package v7) — the aim rework of
-  v8 awaits the test. Hades waits for Poseidon's two specials.
-- Opening videos separated per look (Battle and Bravos with sound, Alma
-  silent): the return to the game after them is not done yet.
-- Character art: names and titles of 23 characters to be confirmed by the
-  owner, who still has to draw them; then Hades and Fenrir, a new portrait
-  sheet, and Athena last (project plan).
-- Owner's verdict on the **button icons** (PS3/Xbox) and on the optional
-  **character color adjustment** (`PS3_COR_GAMA` / `PS3_COR_SAT`).
-- Voice and sound-effect sliders still ignore the in-game Sound menu (the
-  fixed voice target is what bypasses it; wiring it awaits the owner's
-  go-ahead).
-- Dubbing: dialogue does not wait for a longer dubbed line; the special-move
-  unlock bits are unverified in a fight.
-- Residual ~0.2–0.3 s pauses at stage entry (not shader, pipeline or
-  texture) and on pipelines never seen before in new scenes; the ~1–1.7 s
-  sound-ahead residual was not re-measured after the Dec 26 performance
-  work.
-- Gallery (Galeria) re-test after the recent fixes.
-- Fine tuning (smoothing, transitions, performance/FPS) — **last**, by
-  project directive.
+## What you can build from this repository
 
-The day-by-day progress, with measurements and logs, lives in the project's
-internal reports (not included in this repository).
+| Part | In this repository? |
+|---|---|
+| Runtime for Windows (sound, video, files, controls, 1080p, 60 fps) | Yes |
+| Runtime and build scripts for the Switch | Yes |
+| Character Creator and recompiler source code | Yes |
+| Changes to the converted game code: Versus mode, the new menus, extra fighters | **No** |
+| Model, dubbing, stage and art packages | **No** |
 
----
+The last two contain, or are mixed with, pieces of the games, so they stay out. As a result, following the steps below gives you **the base game with this project's runtime**, without Versus mode or the extra fighters. The Character Creator and its installer need those missing packages too.
 
-## Bug tracker
+I build the full version from my own discs, and that process has been tested from the discs to a working Windows game. Building from this repository alone has only been checked in part so far.
 
-| Bug | Status | Notes |
-|---|---|---|
-| No background music anywhere (title/menu/gameplay) | Fixed | Ported CRI mixer writes gain 0 to nearly every slot; runtime recalibrates slot gains per sound type (`PS3_BGM_FIX`). |
-| Right audio channel silent | Fixed | Mono duplication in the final mix path. |
-| Volume constantly rising/falling ("pumping") | Fixed | AGC with hang/slow-descent plus a ramped duck (builds 75u6–75u7). |
-| Narrator voice inaudible in narration cutscenes | Fixed (75u11) | Port swapped track gains: voice track at 0.045, background at 0.9. Streams are now classified by set; first slot of a 6-stream cutscene = voice at 0.9. Owner-approved (boot 332). |
-| Cutscene background music too quiet against the voice | Fixed (75u12) | Cutscene music at fixed 0.30 gain without ducking (`PS3_DEMO_MUSIC_GAIN`). Owner-approved (boot 333). |
-| Menu options invisible (cursor sound, nothing drawn) | Fixed | UI now renders over the 3D backdrop; menu and difficulty screen are shown and selectable. |
-| Freeze in the Throne Room (House of Aries) | Fixed | Guest-memory page-guard (`D75P`/`D75R`). |
-| Characters in T-pose instead of the loading animation | Fixed | RSX/D3D12 backend fix. |
-| Cutscenes without subtitles | Fixed | Owner-confirmed. |
-| 3D render colors broken in gameplay (wrong lighting, everything shadowed) | Fixed (75w1) | Two causes: the PSO cache key ignored fragment-program constants (first draw's lighting applied to all draws), and shadow depth textures were discarded on bind. Constants are per-draw now; shadows use depth comparison. **Owner-confirmed correct.** |
-| Crash at fight start / abort ~3 min into manual play (`dtor-not-toc`) | Fixed (75w1) | Root cause: the silent audio "shunt" client wrote 256 B per mix block over a guest vtable table (pure-virtual abort). Shunt removed. Boot 336 ran clean to the Seiya × Mu battle. |
-| Multi-second stalls (sound ~4 s ahead of the scene) | Mostly fixed | Shader-compile stalls eliminated by the disk shader cache (longest stall 3.25 s → 0.33 s, boots 333→335) and by the optional shader preparation (75sh2): same scene with an empty cache, longest pause 2.56 s → 0.21 s. Remaining: ~0.2–0.3 s pauses at stage entry and on never-seen pipelines in new scenes; the ~1–1.7 s sound-ahead residual was not re-measured after the Dec 26 performance work. |
-| Mesh holes (floor/characters) — long strips losing a quad per seam | Fixed (75w2) | Strip batches of ≤256 vertices were rebuilt from scratch; `strip_join` seams consecutive batches. Owner-approved Dec 26. |
-| Loud looped ambience (waterfall/wind) over cutscene audio | Fixed (75w2) | Looped ambience was promoted to voice gain 0.9; 20000/22050 Hz slots now use a low fixed gain (`PS3_AMB_GAIN`, 0.03). Owner-confirmed Dec 26: the audio error is gone. |
-| Music/voice balance outside cutscenes | In testing | Candidate: fixed 0.30 music; no-rebuild test launcher, owner's ear pending. |
-| Gallery (Galeria) images/subscreens missing | Open | Reported Dec 25; not re-tested after the recent fixes. |
-| Low FPS in heavy scenes (~19–30 fps) | Improved (75x1–75x7) | The bottleneck was the port's video thread, not the game's code: per-use texture checks, the non-indexed draw path, per-vertex copies and scalar vector-float ops. Taurus House stage 14.9 → 29.5 fps (title-bar averages, boots 337 → 340/342). Not verified: other stages, bosses, long sessions. Further tuning stays last, by owner's directive. |
-| Brightness slider had no effect | Fixed (75x13–75x16b), owner-approved | `cellVideoOutSetGamma` was stored and never used. The present now applies `out = in^(gamma / 1.12)` (game range: 1.20 at the left end, 0.80 at the right; default 80 = untouched). `test_avconf_gamma` walks the whole bar. |
-| In-game music volume ignored | Fixed (75x13/75x14) | The port replaced the music gain with a fixed value. The music is now scaled by the menu value after the leveler, so the voice is untouched. The Sound screen was owner-approved in 75x16b. Voice and effect sliders are still ignored (open; needs the owner's go-ahead). |
-| Seiya's red too dark and contrasted | Optional adjustment (75y1/75y2cor), owner's verdict pending | Cause: the character shader multiplies the texture by itself, darkening the midtones — the game's own math, with no PS3/RPCS3 reference capture to compare. `PS3_COR_GAMA` (> 1 brightens) and `PS3_COR_SAT` (> 1 saturates), range 0.5–2.5, default 1.0 = shader untouched; HUD, sky and scenery excluded. |
-| Interface locked to Japanese audio, PS3 icons and locked content | Done (75x8–75x16b) | Subtitle and audio language, PS3/Xbox button icons, unlock content (except DLC), window size — see [Options](#options). |
-| New Screen / Unlock Content lines drawn at doubled positions (75x15) | Fixed (75x16), owner-approved (75x16b) | The game adds the requested position to the animation element's (`OPTION.ems`), and in texts the cell offset to the element's; 75x15 sent the final position, and the brightness line lost its arrows. Only the difference is sent now: Screen = 8 lines of 48 px, Unlock = 9 lines of 42 px, all between y 199 and 535 (the Sound screen never had the error). |
-| Dubbed dialogue lines cut off | Open | The dialogue does not wait for a longer dubbed line: the next one starts ~0.6 s after the end of the *original* line (a line stretched from 3.2 s to 6.3 s was cut at 3.8 s). |
-| Resolution above 720p | Fixed (75x18), owner-approved | Native rendering at 1920x1080: only what reaches D3D12 is scaled; shadow, reflection, brightness and blur keep the original size; shaders unchanged (normalized coordinates). 960x540 added in 75x36 (untested). Fight: 27.3–30 fps at 1080p, 28.6–29.7 fps at 720p, GPU ~10 ms per frame (owner's logs 30–32). |
-| Versus: "start fight" did nothing (75x19) | Fixed (75x19v2) | The hook looked for the save signature at the wrong address (the game loads it from file + 8). Owner's log 34: Shiryu × Shun opens without error. End of fight and return to the menu not yet proven in game. |
-| Versus: no rounds, clock, score or CPU health bar | Done (75x20–75x28), not explicitly judged by the owner | Best of 1/3/5, 90/120 s or infinite, higher health wins, a tie replays the round; CPU health bar top right; own pause menu (no "Try again"/"Record", with "Character selection"); both fighters on the same stats. The stuck clock was fixed in 75x28. |
-| Versus: only one human player | Done (75x25), not explicitly judged by the owner | Start on the second controller hands player 2 the selection; the fight uses the cooperative mode's second player and the moves connect between players. Known limit: moves that read the player structure directly may have player 2 target themselves. |
-| Versus damage too high (owner, package v7) | Fixed (75x36), untested | One round measured (owner's log 36): the player fell in 15 hits (2296 damage added up), the CPU lost 12% in 28 hits. Damage is now 25% of the game's, capped at 20% of the health per hit: the biggest hit seen, 433–519 of 1000, becomes 108–130. |
-| Poseidon's specials fired Aiolos' thunder and arrow (75x34) | Fixed (75x35 + packages v5–v8) | Own effects, trident and selection pose; 48 animations, 2 specials, 74 lines in Japanese and Portuguese. Owner: portrait approved (75x34), moves right (v5), damage (v6), Circle OK (v7); R1 "works sometimes" — aim reworked in v8, untested. |
-| Only one character look | Done (75x22–75x32), owner's test pending | "Visual" option: Battle Sanctuary / Bravos Soldiers / Soldiers' Soul; 26 characters, 37 forms; extra armors via `formas.txt`; "Mudar Forma" in the selection. The model packages are external (see [Options](#options)). |
-| Battle voices only in Japanese | Done (75x36 + package v8), not yet heard by the owner | 1908 lines in Portuguese, 70 still in Japanese (26 fighters); package v10 adds 341 enemy shouts. |
-| Switch Pro controller not detected as a gamepad | Implemented (75x26), untested | Read directly over HID (USB or Bluetooth) when it does not show up as XInput; it only takes a slot if the same input does not also arrive via XInput within 100 ms, so one controller never becomes two. On the owner's PC the Switch Pro showed up only as "disconnected" that day, so the direct path was never exercised. |
+## Build for Windows
 
----
+**You need**
 
-## Building
+- Your own dump of *Saint Seiya: Sanctuary Battle*, BLUS31004, version 01.00
+- 64-bit Windows and about 30 GB of free space
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ tools, which include CMake and Ninja
+- [LLVM](https://github.com/llvm/llvm-project/releases), for `clang-cl`
+- [Python 3](https://www.python.org/downloads/)
+- [RPCS3](https://rpcs3.net/), used once to decrypt the game's executable
 
-Prerequisites (this is how this port is actually built, on Windows):
+Run the commands in the **x64 Native Tools Command Prompt**, from the repository folder.
 
-- **Visual Studio Build Tools** (x64 C/C++; the project uses
-  `vcvarsall.bat x64`) including **ninja**.
-- **Python 3** (the lifter is Python).
-- **RPCS3** (used once, to decrypt `EBOOT.BIN`).
+1. **Get the code.**
 
-Steps:
-
-1. **Get your own game dump** (BLUS31004). Nothing derived from the disc is
-   distributed here — not the decrypted ELF, not the generated lift.
-
-2. **Decrypt the game executable** to ELF (`EBOOT.BIN` is encrypted).
-   Known headless route, via the RPCS3 CLI:
-
-   ```
-   rpcs3.exe --decrypt EBOOT.BIN
+   ```bat
+   git clone https://github.com/jcdark/Saint-Seiya-PS3Recomp-BLUS31004.git
+   cd Saint-Seiya-PS3Recomp-BLUS31004
    ```
 
-   Expected result: `EBOOT.elf`, a valid ~21 MB big-endian PPC64 ELF64.
+2. **Decrypt the executable.** Copy `PS3_GAME\USRDIR\EBOOT.BIN` from your dump to the folder above the repository, then run:
 
-3. **Generate the lift** (PPU → C translation). The output goes to its own
-   folder (in this project: `Port/lift`, kept out of version control — it is
-   derived from the game binary):
-
-   ```
-   python tools/ppu_lifter.py --hle-stubs <stubs> EBOOT.elf -o ..\lift
+   ```bat
+   rpcs3.exe --headless --decrypt ..\EBOOT.BIN
    ```
 
-   See `tools/ppu_lifter.py --help` for the options (`--functions`,
-   `--names`, `--hle-stubs`, `--insn-patches`, etc.) and the build section of
-   `game/CMakeLists.txt`, which expects `RECOMP_DIR` to hold `ppu_recomp.h`
-   and the lifted sources.
+   This creates an `.elf` file next to it. Rename it to `EBOOT.elf`.
 
-4. **Configure and build** (Ninja generator, Release build):
+3. **List the functions and imports.**
 
+   ```bat
+   python tools\find_functions.py ..\EBOOT.elf --seed-json game\functions_seed.json -o ..\functions.json
+   python tools\gen_imports.py ..\EBOOT.elf -o ..\imports.json
    ```
-   cmake -B game/build_opt -G Ninja -DCMAKE_BUILD_TYPE=Release -DRECOMP_DIR=<path to lift>
+
+4. **Convert the game code to C++.** The result is a few gigabytes.
+
+   ```bat
+   python tools\ppu_lifter.py ..\EBOOT.elf -o ..\lift --functions ..\functions.json --hle-stubs ..\imports.json --code-end 0x1181D88
+   ```
+
+5. **Convert the sound and video programs.**
+
+   ```bat
+   python apps\Recomp-App\motor\spu_do_zero_v3.py ..\EBOOT.elf . ..\spu_work
+   xcopy /E /I ..\spu_work\spu ..\lift\spu
+   ```
+
+6. **Compile.** The 256 MB stack set by `LINK` is required; without it the game crashes.
+
+   ```bat
    set LINK=/STACK:0x10000000
-   ninja -C game/build_opt
+   cmake -S game -B game\build_opt -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DPS3RECOMP_DIR="%CD%" -DRECOMP_DIR="%CD%\..\lift" -DSPU_DIR="%CD%\..\lift\spu" -DPORT_EXTENSIONS="%CD%\game\cmake\lift_o1.cmake" -DPS3RECOMP_FFMPEG_RUNTIME=OFF
+   ninja -C game\build_opt
    ```
 
-   **Important:** `LINK=/STACK:0x10000000` (a 256 MB main-thread stack) is
-   **not optional** in this port — this game's lifted code is stack-heavy and
-   the exe crashes without it.
+7. **Run.** `PS3_VFS_ROOT` is the folder that contains `PS3_GAME`.
 
----
+   ```bat
+   set PS3_VFS_ROOT=C:\path\to\your\dump
+   set PS3_BGM_FIX=1
+   set PS3_NULL_WRITE=2
+   game\build_opt\SaintSeiyaRecomp.exe ..\EBOOT.elf
+   ```
 
-## Running
+**Turn on 1080p and 60 fps:** in the full version, go to **Opções → Opções de Tela** (Options → Screen). In a build made only from this repository, that menu is missing; close the game and set `render=1080` and `quadros=60` under `[port]` in `port_opcoes.ini`, in the folder you start the game from.
 
-```
-set PS3_VFS_ROOT=<folder that contains PS3_GAME>
-game\build_opt\SaintSeiyaRecomp.exe EBOOT.elf
-```
+## Build for Nintendo Switch
 
-- `PS3_VFS_ROOT` points to the folder containing `PS3_GAME` (with `USRDIR`,
-  `PARAM.SFO`, etc.).
-- The audio fixes are **enabled by default in the exe** (`PS3_BGM_FIX`); the
-  variables remain for diagnostics/disabling. `PS3_AUDIO_SHUNT` has no effect
-  anymore: the shunt was removed in 75w1 (it was the crash cause).
-- Keyboard controls (synthetic pad reader): arrows = d-pad, `Z`/`X`/`A`/`S` =
-  ✕/○/□/△, `Q`/`W` = L1/R1, `1`/`2` = L2/R2, `Enter` = START, `Tab` = SELECT.
-- Controllers: XInput pads in the first two slots (the second one is player 2
-  in Versus; Start on it hands player 2 the selection) and a Nintendo Switch
-  Pro read directly over HID when it does not show up as XInput (75x26,
-  untested).
-- Window keys: `F9` restarts the game, `F11` toggles fullscreen.
+This build needs a console that already runs homebrew, or the Eden emulator. Finish the Windows build first: the Switch reuses its converted code.
 
----
+> The runtime sources in this repository compile completely from a clean folder (188 of 188 files). Linking the final `.nro` from this repository alone has **not** been tested.
 
-## Options
+**You need**
 
-The choices are made in the game's own menus and in the window's menu bar
-(labels in Portuguese); they persist in `port_opcoes.ini`, in the folder the
-game is launched from (next to `./gamedata`).
+- [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the Switch tools, installed in `C:\devkitPro`, plus these packages: `switch-sdl2 switch-ffmpeg switch-dav1d switch-mesa switch-glad switch-libdrm_nouveau deko3d uam`
+- LLVM in `C:\Program Files\LLVM`, and Python 3
 
-The in-game screens and the game-rule changes — the new option screens, the
-Unlock Content screen, the whole Versus mode (rounds, clock, opponent,
-damage rules) and the form switching — are hooks patched into the lifted
-game code, which is derived from the game binary and is not tracked here.
-This repository carries their runtime side: `game/port_opcoes.h`,
-`runtime/ppu/ppu_fs.cpp`, the menu bar and the rendering in
-`libs/video/rsx_d3d12_backend.c`, and the save/trophy suspension of Versus
-in `libs/system/cellSaveData.c` and `libs/network/sceNpTrophy.c`.
+1. **Put the runtime in place**, from the repository folder. The Switch versions of some files are already in `apps\Switch\fontes\ps3recomp`; this copies the rest without replacing them.
 
-| Where | Option | Notes |
-|---|---|---|
-| Game menu: Options → Screen, or menu bar: *Idioma* (Language) | Subtitles: EN, FR, ES, PT, IT (menu bar also: automatic = Windows language) | Texts and art only load at startup, so a language change restarts the game. |
-| Game menu: Options → Screen | Resolution: 540p, 720p, 1080p | Native rendering resolution (`render=` in the ini), applied at the next launch; the window follows. |
-| Game menu: Options → Sound | Audio: Japanese (default) or Brazilian Portuguese | Brazilian Portuguese needs the external dubbing pack (below) and applies at the next launch. The music slider is honored; voice and effect sliders are not yet. |
-| Game menu: Options → Game Options (*Opções de Jogo*) | Visual: Battle Sanctuary, Bravos Soldiers, Soldiers' Soul | Character models for Story Mode, taken from the external model package (below); an unknown value or a package without models falls back to the game's own. |
-| Game menu: Modo Versus → Player VS Player | Time (90 s, 120 s, infinite), rounds (1, 3, 5), player 2 (CPU, person), difficulty | Defaults: 90 s, 3 rounds, CPU, Normal. Keys `pvp_tempo`, `pvp_rounds`, `pvp_player2`, `pvp_dificuldade`. |
-| Game menu: Unlock Content (*Liberar Conteúdo*), or menu bar: *Personagens* (Characters) | Unlock everything except DLC: characters and costumes, sagas, difficulties, special moves, gallery, stages, trophies | Applied at the next startup, before the game opens the save, after an automatic backup (`gamedata/SAVEDATA_antes_*.bak`, `gamedata/TROFEUS_antes_*.bak`). |
-| Menu bar: *Jogo* (Game) | Restart game (`F9`), Exit | |
-| Menu bar: *Janela* (Window) | 1:1, 1080p (bigger window), 2x, fullscreen (`F11`) | The window size is remembered (`janela=`). The game draws at 1280x720 and the result is scaled to the render resolution. |
-| Menu bar: *Botões* (Buttons) | PS3 or Xbox button icons | Icons only — the controls do not change. The Xbox set comes from the external icon pack (below); without it the PS3 icons stay. |
-| Menu bar: *Shaders* | Prepare shaders (on by default) | Compiles the game's on-disc shader programs into the shader cache at startup, on 8 low-priority threads (~45 s and ~14 MB from scratch, progress in the title bar). `port_shaders.ini`, `[port] preparar=0`, turns it off; `PS3_SHADER_PREP=0/1` overrides the file. |
+   ```bat
+   for %d in (include libs runtime game third_party) do robocopy %d apps\Switch\fontes\ps3recomp\%d /E /XC /XN /XO /XD build_opt
+   mkdir apps\Switch\build\obj
+   mkdir apps\Port\ps3recomp-port\game\build_opt
+   copy game\build_opt\ppu_hle_nids.cpp apps\Port\ps3recomp-port\game\build_opt\
+   ```
 
-The following content is **external and optional**: none of it is in this
-repository, and each has a fallback when absent. Paths are relative to the
-folder the game is launched from (`game/build_opt` here).
+2. **Compile.** `LIFT_DIR` is the folder with the converted code.
 
-- **Dubbing pack** (Brazilian Portuguese — a personal project of the owner;
-  no dubbed audio is distributed here): `../../../../dublagem/ptbr/` holding
-  a valid `patch_data.cpk`; `PS3_PTBR_DIR` points elsewhere. Voice banks and
-  dubbed movies (`resource/movie/*.usm`) missing from it play in the
-  original Japanese.
-- **Character model packages** (models from other *Saint Seiya* games — the
-  owner's personal work; nothing is distributed here):
-  `../../../../visuais/preparo_forma/{todos,bravos_alma,bravos}[_ptbr]/patch_data.cpk`;
-  the first folder that exists wins, and `_ptbr` is the package combined
-  with the dubbing. `PS3_FORMAS_DIR` points elsewhere. A `formas.txt` next
-  to the package lists extra armors (`code;costume;letter;name PT;name ES`).
-- **Button icons, titles and Versus art**: `../../../../arte/botoes/xbox.pac`,
-  `../../../../arte/titulo_idioma/titulo_*.dxt5`, `../../../../arte/versus/`
-  and `../../../../arte/poseidon/`. Without them: PS3 icons and the
-  provisional titles.
+   ```bat
+   set LIFT_DIR=C:/path/to/lift
+   cd apps\Switch
+   python ferramentas\constroi_v1.py tudo -j8
+   python ferramentas\remendo_filme_v1.py
+   ```
 
-Other variables: `PS3_LINHA_POSEIDON=0` removes Poseidon's row from the
-Versus selection. Optional color adjustment for the characters (owner's
-verdict pending): `PS3_COR_GAMA` (> 1 brightens) and `PS3_COR_SAT`
-(> 1 saturates), range 0.5–2.5, default 1.0 = shader untouched; HUD, sky
-and scenery are excluded.
+3. **Create the `.nro`.** Add a 256×256 JPEG as `apps\Switch\icone\icone_v1.jpg`, then run:
 
----
+   ```bat
+   copy C:\devkitPro\libnx\switch.specs build\switch_ordem_v2.specs
+   set DEVKITPRO=C:/devkitPro
+   set NX_DEKO=deko3d
+   python ferramentas\liga_v20.py saintseiya
+   ```
 
-## Layout
+   The result is `build\saintseiya.nro`. Use a new name for each build. The version I use also has profile-based optimization (`constroi_pgo_v3.py`, `ordem_quente_v2.py`), which needs data recorded while playing.
+
+4. **Prepare the SD card**, in `/switch/saintseiya/`:
+
+   | Item | What it is |
+   |---|---|
+   | `saintseiya.nro` | The file from step 3 |
+   | `EBOOT.elf` | The decrypted executable |
+   | `jogo/PS3_GAME/` | Your game dump |
+   | `fonte.ttf` | A TrueType font for the game's text |
+   | `shaders_dk/` | Shaders converted on the PC |
+   | `ambiente.txt` | The settings below |
+
+   ```ini
+   PS3_VFS_ROOT=sdmc:/switch/saintseiya/jogo
+   PS3_FONT_FILE=fonte.ttf
+   PS3_AUDIO_SHUNT=1
+   PS3_BGM_FIX=1
+   PS3_NULL_WRITE=2
+   PS3_GCM_FLIP_TAKE=0
+   PS3_GCM_FLIP_WATCHDOG=300
+   PS3_JOIN_TIMEOUT=3000
+   PS3_NO_GUEST_PTR_TRAP=1
+   NX_VIDEO=deko3d
+   GCM_FIFO_SEGMENT=0x10000
+   ```
+
+5. **Convert the shaders.** The console cannot compile them. First, once, in `apps\Switch`:
+
+   ```bat
+   mkdir C:\tmp_deko3d\tmp
+   mkdir build\passes_dk
+   C:\devkitPro\tools\bin\uam.exe -s vert -o build\passes_dk\passe.dksh fontes\nx\dk\passe.vert
+   for %f in (cena cor d16 d24 mostra prof) do C:\devkitPro\tools\bin\uam.exe -s frag -o build\passes_dk\%f.dksh fontes\nx\dk\%f.frag
+   ```
+
+   When a shader is missing, the game saves its source in `shaders_falta/`. Copy that folder from the card to `%APPDATA%\eden\sdmc\switch\saintseiya\` on the PC and run:
+
+   ```bat
+   python ferramentas\converte_dksh_v2.py
+   python ferramentas\converte_dksh_v3.py
+   ```
+
+   Copy the `.dksh` files from `%APPDATA%\eden\sdmc\switch\saintseiya\shaders_dk` to `shaders_dk/` on the card, and then those from `build\shaders_dk_v3` over them. Repeat as you reach new scenes.
+
+6. Open the homebrew menu and start the game.
+
+## Character Creator
+
+![Character Creator with the Mestre Ares model](docs/screenshots/creator-main.jpg)
+
+The Character Creator is a Windows app that turns a 3D model into a fighter. Its interface is in Portuguese, so the button names below are given as they appear.
+
+**To open it**, you need Python 3 with `numpy` and `Pillow`, and [Blender](https://www.blender.org/) to import models and animations. It also needs your game dump and the project's model packages, which are [not in this repository](#what-you-can-build-from-this-repository). With those in place, run `apps\Criador-App\Abrir.bat`.
+
+1. **Load a model.** Click **Carregar modelo 3D…** and choose an FBX, GLB, GLTF or OBJ file, or a ZIP from Meshy or Tripo.
+2. **Fit the skeleton**, in the **Esqueleto** tab. Drag the yellow points to the shoulders, elbows, knees and other joints. Both sides move together.
+   - In **Tipo de esqueleto**, choose **Com asas** for a model with wings.
+   - In **Partes que balançam**, tick what the model has: long clothes, cape, hair, tails, chain, scarf or helmet ornament. The part that will swing turns pink.
+   - These options move parts the model already has; they do not create them.
+3. Click **Aplicar esqueleto**. It takes about a minute and a half.
+4. **Fix the colors**, in the **Cores** tab. Paint on the character or on the flat texture (**Malha aberta**), or adjust the whole texture.
+5. **Choose the moves**, in the list on the right. Each of the 65 actions can use an animation from any fighter. Press ▶ to preview it. For special moves, you can also choose the particles. **[BS]** marks *Brave Soldiers* and **[AO]** marks *Soldiers' Soul*.
+6. **Import animations**, in the **Animações** tab: FBX, GLB, GLTF, BVH or ZIP, with a human skeleton (Meshy, Mixamo, Unreal or 3ds Max). An imported animation is only used where you select it.
+7. **Fill in the Dados tab:** name, title, group, size and cover image.
+8. Click **Salvar personagem**. The fighter is saved as one `.cosmo` file.
+
+| Skeleton with wing bones | Clothes and hair that swing (pink) |
+|---|---|
+| ![Skeleton editor with wings](docs/screenshots/creator-skeleton-wings.jpg) | ![Swinging parts in pink](docs/screenshots/creator-cloth-hair.jpg) |
+
+| Painting the flat texture | Special move and its particles |
+|---|---|
+| ![Texture painting](docs/screenshots/creator-paint.jpg) | ![Special move preview](docs/screenshots/creator-special.jpg) |
+
+![Animation import tab](docs/screenshots/creator-animations.jpg)
+
+## Install a new character
+
+Installing works on the **full Windows version**, 75x66 or newer. There is no install button yet, so it is done by command.
+
+> **For now, the installer only takes the model, skeleton, colors, name, title and cover image.** Leave the moves, particles and size at their defaults. If any of them was changed, the installer stops and tells you. The fighter uses the base fighter's moves and voice, which means Seiya's for models you load yourself.
+
+1. Close the game.
+2. Do a trial run, which changes nothing:
+
+   ```bat
+   python apps\Criador-App\motor\instala_v1.py ensaio "MyCharacter.cosmo" "C:\path\to\the\game"
+   ```
+
+3. If it finishes without an error, install:
+
+   ```bat
+   python apps\Criador-App\motor\instala_v1.py grava "MyCharacter.cosmo" "C:\path\to\the\game"
+   ```
+
+- There are **4 slots** for new characters.
+- Installing a character with the same name replaces the old one, in the same slot.
+- Each installation first copies the files it changes to `antes_personagens_N`, inside the game folder. Each copy takes about 6 GB. To undo an installation, copy those files back.
+- An uninstall command, reordering, and installing on the Switch do not exist yet.
+
+## Play with it in Versus mode
+
+1. Start the game and choose **Modo Versus** in the main menu.
+2. Set the time, rounds, difficulty and camera, then choose **Iniciar luta**.
+3. In the selection screen, installed characters come last. From Seiya, press **down once** to reach the end of the list.
+4. Choose your fighter and then the opponent. For two players, press **Start** on the second controller.
+5. Choose the stage and fight.
+
+| Mestre Ares in the selection screen | Mestre Ares in a fight |
+|---|---|
+| ![Mestre Ares in the selection screen](docs/screenshots/select-mestre-ares.jpg) | ![Mestre Ares in a fight](docs/screenshots/fight-mestre-ares-2.jpg) |
+
+## The recompiler app
+
+![Recompiler app screen](docs/screenshots/recompiler.jpg)
+
+This app is meant to take your own discs and produce a finished game, letting you choose which fighters, stages and skins to import.
+
+**It is not ready to use.** The screen is a prototype and does not run anything yet. The engine behind it works by command for Windows and has produced a game that opens and fights, but it depends on data files that are not in this repository. The Switch part has not been written.
+
+## Controls
+
+| Game button | Keyboard |
+|---|---|
+| Directions | Arrow keys |
+| ✕ / ○ / □ / △ | `Z` / `X` / `A` / `S` |
+| L1 / R1 | `Q` / `W` |
+| L2 / R2 | `1` / `2` |
+| Start / Select | `Enter` / `Tab` |
+
+Two XInput controllers are supported. `F9` restarts the game and `F11` toggles full screen.
+
+## Known issues
+
+- Some special-move particles are missing on Hades, Athena, Isaak and Bud.
+- Characters made in the Creator can look much darker in the game than in the editor.
+- Swinging clothes, hair and the other parts work in the Creator's preview, but have not been checked in a fight yet.
+- Wings go through the floor when the character is lying down.
+- The 60 fps option adds about 16 ms of delay.
+- On the Switch, the menu may show a green patch, and heavy Story Mode scenes drop below 30 fps.
+
+## Repository layout
 
 | Path | What it is |
 |---|---|
-| `game/` | Main program + build (CMake/Ninja, `build_opt/`); `port_opcoes.h` = user options (language, audio, visual, Versus, window), unlock routine, model package/dubbing/icon hookup |
-| `libs/` | HLE stubs: `audio/cellAudio.c` (AGC, mixing), `video/cellGcmSys.c`, `video/rsx_d3d12_backend.c` (D3D12 backend, menu bar, native resolution, brightness pass), `video/rsx_d3d12_preparo.h` (startup shader preparation), `misc/cellAvconfExt.c` (gamma), `input/cellPad.c` and `input/pad_switch_pro.h` (pads; Switch Pro over HID), `system/cellSaveData.c` and `network/sceNpTrophy.c` (Versus save/trophy suspension), `font/cellFont.c` |
-| `runtime/ppu/` | Guest runtime: memory (`ppu_memory.h`), loader/audio gains (`ppu_loader.cpp`), file system with in-memory overlays for icons, titles, model packages and dubbing (`ppu_fs.cpp`), syscalls |
-| `runtime/spu/` | CRI Atom SPU jobs: DMA and traces (`spu_dma.h`), `spurs_job.c` |
-| `tools/` | `ppu_lifter.py` and analysis utilities |
-| `lift/` (not tracked) | Lifter output (derived from the game binary) |
+| `game/`, `libs/`, `runtime/` | The Windows port |
+| `tools/` | Converters from PS3 code to C++ |
+| `apps/Criador-App/` | Character Creator and installer |
+| `apps/Recomp-App/` | Recompiler engine and prototype screen |
+| `apps/ferramentas/` | Model and animation converters the apps use |
+| `apps/Switch/` | Switch sources and build scripts |
+| `docs/PROGRESS.md` | History, options and bug tracker |
 
 ## License and credits
 
-- Base: [ps3recomp](https://github.com/sp00nznet/ps3recomp) — MIT © Ned Heller /
-  sp00nznet (see [LICENSE](LICENSE) and
-  [README_UPSTREAM.md](README_UPSTREAM.md)). This repository's modifications
-  follow the same license.
-- *Saint Seiya: Sanctuary Battle* is © Bandai Namco. This project distributes
-  no game assets and exists as a personal technical work; to play it, you
-  need your own copy of the game.
+- Port, Character Creator and recompiler app: [@jcdark](https://github.com/jcdark).
+- Based on [ps3recomp](https://github.com/sp00nznet/ps3recomp), MIT © Ned Heller / sp00nznet. This project's changes use the same license. See [LICENSE](LICENSE) and [README_UPSTREAM.md](README_UPSTREAM.md).
+- *Saint Seiya* © Masami Kurumada, Shueisha, Toei Animation. The games are © Bandai Namco. This is an unofficial fan project with no connection to them.

@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Criador de Personagens</title>
+<style>
+:root{--fundo:#0b0d1f;--janela:#12152e;--painel:#191d3d;--campo:#0e1128;--linha:#2c3264;--linha-forte:#454d8f;--texto:#eceefb;--fraco:#a6acd6;--ouro:#f2c230;--ok:#5fd39a;--erro:#ff8585;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--janela);color:var(--texto);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ouro);outline-offset:1px}
+[hidden]{display:none!important}
+h2{font-size:15px;font-weight:600;margin:0 0 8px}
+header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:var(--fundo);border-bottom:1px solid var(--linha)}
+header h1{font-size:16px;margin:0 auto 0 0;font-weight:600}
+.credito{display:block;font-size:12px;font-weight:400;color:var(--fraco)}.credito a{color:inherit}
+main{flex:1;min-height:0;display:grid;grid-template-columns:330px minmax(300px,1fr) 430px}
+.col{padding:14px 16px;overflow:auto;min-height:0;scrollbar-color:var(--linha-forte) transparent}
+.col+.col{border-left:1px solid var(--linha)}
+.centro{padding:0;display:flex;flex-direction:column;overflow:hidden}
+.campo,select{width:100%;height:32px;background:var(--campo);border:1px solid var(--linha-forte);border-radius:4px;padding:0 8px}
+header select{width:auto;max-width:230px}
+.bt{height:32px;padding:0 14px;background:#262c59;border:1px solid var(--linha-forte);border-radius:4px;cursor:pointer;white-space:nowrap}
+.bt:hover:not(:disabled){background:#313871}.bt:disabled{opacity:.45;cursor:not-allowed}
+.bt.forte{background:var(--ouro);border-color:var(--ouro);color:#1d1702;font-weight:600}
+label.rot{display:block;margin:12px 0 4px;color:var(--fraco);font-size:13px}
+.trio{display:flex;gap:6px}.trio .bt{flex:1;padding:0}
+.bt[aria-pressed=true]{border-color:var(--ouro);color:var(--ouro)}
+input[type=range]{width:100%;accent-color:var(--ouro)}
+input[type=checkbox]{accent-color:var(--ouro);width:16px;height:16px;margin:0}
+.marca{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+#partes{border:0;padding:0;margin:8px 0 0;min-width:0}#partes .duas{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}
+#retrato{width:100%;aspect-ratio:1;object-fit:contain;background:var(--campo);border:1px solid var(--linha);border-radius:4px;display:block;margin-bottom:8px}
+.palco{position:relative;flex:1;min-height:0;background:radial-gradient(ellipse 60% 70% at 50% 45%,#2a3070,#0c0f28)}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.titulo{position:absolute;left:14px;top:10px;right:14px;pointer-events:none;text-shadow:0 1px 3px #000}
+.titulo b{font-size:16px}
+.toca{display:flex;gap:10px;align-items:center;padding:8px 14px;background:var(--fundo);border-top:1px solid var(--linha);flex-wrap:wrap}
+.toca input[type=range]{flex:1;min-width:120px;width:auto}
+#quadro{min-width:70px;text-align:right;font-variant-numeric:tabular-nums}
+.ef{padding:10px 14px;border-top:1px solid var(--linha);max-height:190px;overflow:auto}
+.ef ul{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px}
+.ef li button{width:100%;text-align:left;background:var(--painel);border:1px solid transparent;border-radius:4px;padding:4px 8px;cursor:pointer}
+.ef li button.vivo{border-color:var(--ouro)}
+.ef small,.mov small{color:var(--fraco);font-size:12px}
+.mov{display:grid;grid-template-columns:150px minmax(0,1fr) 34px;gap:6px 8px;align-items:center;padding:5px 6px;border-radius:4px}
+.mov.atual{background:var(--painel);box-shadow:inset 3px 0 var(--ouro)}
+.mov small{display:block}
+.mov .bt{padding:0}
+.grupo h3{position:sticky;top:-14px;background:var(--janela);margin:0;padding:10px 0 6px;font-size:13px;color:#5aa9f0;z-index:1}
+#aviso{padding:0 4px;min-height:20px;flex:0 1 auto;min-width:0;max-width:24vw}.erro{color:var(--erro)}.ok{color:var(--ok)}.fraco{color:var(--fraco)}
+.vazio{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--fraco);padding:20px}
+.abas{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:0 0 14px}
+.abas button{background:none;border:0;border-bottom:2px solid var(--linha);padding:6px 0;cursor:pointer;color:var(--fraco);font-size:13px}
+.abas button[aria-selected=true]{color:var(--ouro);border-color:var(--ouro);font-weight:600}
+.dica{color:var(--fraco);font-size:13px;margin:6px 0 12px}
+.larga{width:100%;margin-top:8px}.linhaBt{display:flex;gap:6px;margin-top:8px}.linhaBt .bt{flex:1;padding:0 6px}
+.cartao{background:var(--painel);border-radius:4px;padding:8px 10px;margin-top:8px}
+.cartao .topo{display:flex;gap:8px;align-items:center;justify-content:space-between}
+input[type=color]{width:44px;height:28px;padding:0;border:1px solid var(--linha-forte);background:none;border-radius:4px;cursor:pointer}
+.amostra{width:28px;height:28px;border-radius:4px;border:1px solid var(--linha-forte);flex:none}
+.par{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.dupla{display:flex;justify-content:space-between;font-size:13px;color:var(--fraco);margin-top:8px}
+#sobe{position:absolute;left:12px;top:50%;transform:translateY(-50%);display:grid;gap:6px;justify-items:center;z-index:2}#sobe .bt{padding:0 8px;font-size:12px;height:26px;width:56px}#sobe input{writing-mode:vertical-lr;direction:rtl;width:20px;height:min(190px,24vh)}
+#falta,#faltaMov{background:var(--painel);border-left:3px solid var(--ouro);border-radius:4px;padding:10px 12px;margin-bottom:12px}#falta p,#faltaMov p{margin:0 0 8px}
+.volta{background:none;border:0;padding:0;color:#5aa9f0;cursor:pointer;font-size:12px;text-decoration:underline}.mov .minha{color:var(--ouro)}
+#juntas{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#juntas b{position:absolute;transform:translate(10px,-50%);font-size:12px;font-weight:600;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
+#ocupado{position:absolute;inset:0;background:#0b0d1fc4;display:grid;place-items:center;text-align:center;z-index:3}
+canvas.pega{cursor:crosshair}canvas.pinta{cursor:none}
+#pincel{position:absolute;border:1.5px solid #fff;outline:1px solid #000;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%)}
+#par{position:absolute;width:14px;height:14px;border:2px solid var(--ouro);border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #000}
+#divisa{position:absolute;top:0;bottom:0;left:50%;border-left:1px solid var(--linha-forte);pointer-events:none}
+#divisa span{position:absolute;left:12px;top:10px;color:var(--fraco);font-size:13px;white-space:nowrap;text-shadow:0 1px 3px #000}
+@media(max-width:1000px){body{height:auto}main{grid-template-columns:1fr}.palco{height:60vh;flex:none}.col+.col{border-left:0;border-top:1px solid var(--linha)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Criador de Personagens<small class="credito"><a href="https://github.com/jcdark" target="_blank" rel="noopener">@jcdark</a> · <a href="https://github.com/jcdark/Saint-Seiya-PS3Recomp-BLUS31004" target="_blank" rel="noopener">github.com/jcdark/Saint-Seiya-PS3Recomp-BLUS31004</a></small></h1>
+  <span id="aviso" role="status" class="fraco">Carregando a biblioteca de movimentos… Na primeira vez leva cerca de um minuto.</span>
+  <button class="bt" id="carregar" disabled title="Aceita FBX, GLB, GLTF, OBJ ou o ZIP do Meshy e do Tripo">Carregar modelo 3D…</button>
+  <select id="abrirModelo" aria-label="Abrir um modelo que já está no criador" disabled></select>
+  <select id="abrirArquivo" aria-label="Abrir personagem salvo" disabled></select>
+  <button class="bt forte" id="salvar" disabled>Salvar personagem</button>
+</header>
+<main>
+  <section class="col" aria-label="Edição do personagem">
+    <div class="abas" role="tablist"><button role="tab" data-aba="dados" aria-selected="true">Dados</button><button role="tab" data-aba="esqueleto" aria-selected="false">Esqueleto</button><button role="tab" data-aba="cores" aria-selected="false">Cores</button><button role="tab" data-aba="anims" aria-selected="false">Animações</button></div>
+    <div id="falta" hidden><p><b>Falta um passo.</b> O modelo já carregou, mas ainda não está preso ao esqueleto do jogo. Confira as juntas na aba Esqueleto; se estiverem certas, aplique.</p><button class="bt forte larga" data-aplica>Aplicar esqueleto e continuar</button></div>
+    <div id="esqueleto" hidden>
+      <p class="dica" id="esqVazio">Abra ou carregue um modelo primeiro.</p>
+      <div id="esqAbre" hidden><p class="dica">Coloque cada junta na dobra certa do modelo. O personagem aparece como veio do arquivo, e os dois lados se movem juntos.</p><button class="bt forte larga" id="editar">Editar esqueleto</button></div>
+      <div id="esqEdita" hidden>
+        <label class="rot" for="asaOn">Tipo de esqueleto</label><select id="asaOn"><option value="">Comum</option><option value="1">Com asas</option></select>
+        <p class="dica" id="asaDica"></p>
+        <fieldset id="partes"><legend class="rot">Partes que balançam</legend><div class="duas"></div></fieldset>
+        <p class="dica" id="parteDica" role="status"></p>
+        <p class="dica">Arraste os pontos amarelos. No fundo: botão esquerdo gira, <b>botão direito sobe e desce</b>, a roda aproxima.</p>
+        <div class="trio"><button class="bt" data-vista="0">Frente</button><button class="bt" data-vista="1.5708">Lado</button><button class="bt" data-vista="3.1416">Costas</button></div>
+        <label class="marca" style="margin-top:10px"><input type="checkbox" id="noMeio" checked>Acertar a profundidade sozinho (de frente)</label>
+        <label class="rot" for="ponto">Ponto</label><select id="ponto"></select>
+        <div class="par"><span><label class="rot" for="jx">Para o lado</label><input class="campo" id="jx" type="number" step="0.002"></span><span><label class="rot" for="jy">Altura</label><input class="campo" id="jy" type="number" step="0.002"></span></div>
+        <label class="rot" for="jz">Para a frente</label><input class="campo" id="jz" type="number" step="0.002">
+        <h2 style="margin-top:18px">Esqueleto inteiro</h2>
+        <label class="rot" for="eTam">Tamanho: <span id="eTamT">100%</span></label><input type="range" id="eTam" min="70" max="140" value="100">
+        <label class="rot" for="eLar">Largura: <span id="eLarT">100%</span></label><input type="range" id="eLar" min="60" max="160" value="100">
+        <label class="rot" for="eSob">Subir ou descer: <span id="eSobT">0%</span></label><input type="range" id="eSob" min="-15" max="15" step="0.5" value="0">
+        <div class="linhaBt"><button class="bt" id="auto">Posição automática</button><button class="bt" id="voltaPonto">Desfazer</button></div>
+        <div class="linhaBt" id="rumo"><button class="bt" id="giraLado">Girar 90°</button><button class="bt" id="giraTombo">Levantar</button></div>
+        <button class="bt forte larga" id="aplicar">Aplicar esqueleto</button><button class="bt larga" id="cancelar">Cancelar</button>
+      </div></div>
+    <div id="cores" hidden>
+      <p class="dica" id="corVazio">Abra um personagem primeiro.</p>
+      <div id="corTem" hidden>
+        <h2>Pintar</h2>
+        <p class="dica">Pinte no personagem ou na malha aberta: um acompanha o outro. Com o lápis ligado, o botão direito gira o personagem e o botão do meio (ou Shift) sobe e desce.</p>
+        <div class="linhaBt" style="margin-top:0"><button class="bt" id="abreMalha" aria-pressed="false">Malha aberta</button><button class="bt" id="verLinhas" aria-pressed="false">Ver linhas</button></div>
+        <div class="linhaBt" id="ferramentas"><button class="bt" data-f="lapis" aria-pressed="false">Lápis</button><button class="bt" data-f="borracha" aria-pressed="false">Borracha</button><button class="bt" data-f="gotas" aria-pressed="false">Conta-gotas</button></div>
+        <div class="cartao"><div class="topo"><label for="pCor">Cor do lápis</label><input type="color" id="pCor" value="#c03038"></div>
+          <label class="dupla" for="pTam">Tamanho da ponta</label><input type="range" id="pTam" min="0.002" max="0.15" step="0.001" value="0.025">
+          <label class="dupla" for="pForca">Força</label><input type="range" id="pForca" min="0.05" max="1" step="0.05" value="1">
+          <label class="dupla" for="pMacio">Borda: dura ou macia</label><input type="range" id="pMacio" min="0" max="1" step="0.05" value="0.3">
+          <label class="marca"><input type="checkbox" id="pEspelho">Pintar nos dois lados</label></div>
+        <div class="linhaBt"><button class="bt" id="pDesfaz">Desfazer traço</button><button class="bt" id="pLimpa">Apagar pintura</button></div>
+        <div class="linhaBt"><button class="bt" id="pBaixa" title="Guarda a malha aberta como PNG, para editar em outro programa">Guardar imagem</button><button class="bt" id="pAbre" title="Traz de volta o PNG editado em outro programa">Trazer imagem</button></div>
+        <input type="file" id="pArq" accept="image/png,image/jpeg" hidden>
+        <h2 style="margin-top:18px">Textura inteira</h2>
+        <label class="rot" for="cBrilho">Brilho</label><input type="range" id="cBrilho" min="-0.4" max="0.4" step="0.01">
+        <label class="rot" for="cContraste">Contraste</label><input type="range" id="cContraste" min="0.5" max="1.6" step="0.01">
+        <label class="rot" for="cSat">Saturação</label><input type="range" id="cSat" min="0" max="2" step="0.01">
+        <label class="rot" for="cMatiz">Matiz</label><input type="range" id="cMatiz" min="-180" max="180" step="1">
+        <label class="rot" for="cTemp">Mais fria ou mais quente</label><input type="range" id="cTemp" min="-0.2" max="0.2" step="0.005">
+        <h2 style="margin-top:18px">Trocar uma cor</h2>
+        <p class="dica">Clique em "Pegar cor" e depois na parte do personagem. Luz e sombra da textura ficam.</p>
+        <button class="bt forte larga" id="pegar">Pegar cor no personagem</button><div id="trocas"></div>
+        <div class="linhaBt"><button class="bt" id="original" aria-pressed="false">Ver original</button><button class="bt" id="zeraCor">Desfazer tudo</button></div>
+      </div></div>
+    <div id="anims" hidden>
+      <button class="bt forte larga" id="carregarAnim" style="margin-top:0">Carregar animação…</button>
+      <p class="dica"><b>Qual vale?</b> Cada movimento usa uma animação só: a que aparece na lista da direita. Carregar um arquivo não troca nada; a troca acontece quando você escolhe onde usar.</p>
+      <p class="dica"><b>Aceita:</b> FBX binário, GLB, GLTF, BVH ou ZIP com um deles, de esqueleto humano (Meshy, Mixamo, Unreal, 3ds Max). Em FBX, exporte com a malha do personagem.</p>
+      <div id="clipes"></div><h2 style="margin-top:18px">Minhas animações <span id="contaMinhas" class="fraco"></span></h2><div id="minhas"></div>
+    </div>
+    <fieldset id="dados" disabled style="border:0;padding:0;margin:0;min-width:0">
+    <h2>Personagem</h2>
+    <label class="rot" for="nome">Nome</label><input class="campo" id="nome" maxlength="40" autocomplete="off">
+    <label class="rot" for="titulo">Título (ex.: Cavaleiro de Pégaso)</label><input class="campo" id="titulo" maxlength="60" autocomplete="off">
+    <label class="rot" for="grupo">Grupo na seleção</label>
+    <select id="grupo"><option>Bronze</option><option>Prata</option><option>Ouro</option><option>Cavaleiros Negros</option><option>Asgard</option><option>Marinas</option><option>Espectros</option><option>Deuses</option><option>Outros</option></select>
+    <label class="rot">Tamanho</label>
+    <div class="trio" id="tamanhos"><button class="bt" data-t="pequeno">Pequeno</button><button class="bt" data-t="medio">Médio</button><button class="bt" data-t="grande">Grande</button></div>
+    <label class="rot" for="escala">Ajuste fino: <span id="escalaTxt"></span></label><input type="range" id="escala" min="0.7" max="1.8" step="0.01" value="1">
+    <h2 style="margin-top:20px">Imagem de capa</h2>
+    <img id="retrato" alt="Imagem de capa do personagem" hidden>
+    <div class="trio"><button class="bt" id="foto">Foto da pose</button><button class="bt" id="escolheImg">Abrir PNG…</button></div>
+    <input type="file" id="arqImg" accept="image/png" hidden>
+  </fieldset></section>
+  <section class="col centro" aria-label="Personagem em 3D">
+    <div class="palco"><canvas id="tela"></canvas>
+      <div class="titulo"><b id="pose"></b><br><span id="poseDe" class="fraco"></span></div>
+      <div id="juntas" hidden></div><div id="divisa" hidden><span>Rode para aproximar; botão direito arrasta</span></div><div id="sobe"><button class="bt" data-olha="rosto">Rosto</button><input type="range" id="altura" min="-0.2" max="3.2" step="0.01" value="0.95" aria-label="Subir ou descer a vista"><button class="bt" data-olha="corpo">Corpo</button><button class="bt" data-olha="pes">Pés</button></div><div id="pincel" hidden></div><div id="par" hidden></div>
+      <div class="vazio" id="vazio"><div><p>Carregue um modelo seu (FBX, GLB, GLTF, OBJ ou ZIP),<br>ou abra um dos que já estão no criador.</p><button class="bt forte" id="carregar2" disabled>Carregar modelo 3D…</button></div></div>
+      <div id="ocupado" hidden role="status"><div><b id="ocupadoTxt"></b><br><span id="ocupadoSeg" class="fraco"></span></div></div></div>
+    <div class="toca" id="toca"><button class="bt" id="poseT">Pose T</button><button class="bt" id="tocar" aria-label="Tocar ou pausar">Pausar</button>
+      <input type="range" id="linha" min="0" max="0" value="0" aria-label="Quadro da animação"><span id="quadro"></span>
+      <label class="marca"><input type="checkbox" id="lento">Lento</label><label class="marca"><input type="checkbox" id="verOssos">Esqueleto</label><label class="marca"><input type="checkbox" id="centro" checked>Centralizar</label></div>
+    <div class="ef" id="efeitos" hidden><label class="rot" for="partDe" style="margin-top:0">Partículas deste especial</label><select id="partDe"></select><ul id="listaEf"></ul></div>
+  </section>
+  <section class="col" aria-label="Movimentos"><h2>Movimentos <span id="conta" class="fraco"></span></h2><div id="faltaMov" hidden><p>Os movimentos aparecem depois de aplicar o esqueleto.</p><button class="bt forte larga" data-aplica>Aplicar esqueleto</button></div><div id="movs"></div></section>
+</main>
+<script>
+'use strict';
+const $=i=>document.getElementById(i), E=(t,p={},...f)=>{const e=Object.assign(document.createElement(t),p);e.append(...f);return e};
+let ini, P=null, ficha=null, retrato=null, mudou=false, atual=null, anim=null, quadro=0, tocando=true, pedido=0, efs=[];
+let Ed=null, minhas=[], malhaCpu=null, texCpu=null, pegando=false, verOriginal=false;
+const MESMO={}, TIPO={};                                   // índices da biblioteca: por movimento e por tipo
+/* nomes em português deduzidos do código e da pose; o código do jogo aparece embaixo para conferir */
+const EXATO={BAS_STAND:'Parado',BAS_RUN:'Correr',BAS_FUKKI:'Levantar do chão',BAS_JUMP_A:'Pulo: sair',BAS_JUMP_B:'Pulo: no ar',BAS_JUMP_C:'Pulo: cair',BAS_JUMP_FRONT_A:'Pulo à frente: sair',BAS_JUMP_FRONT_B:'Pulo à frente: no ar',BAS_JUMP_FRONT_C:'Pulo à frente: cair',
+BAS_STEP_F:'Passo à frente',BAS_STEP_B:'Passo para trás',BAS_STEP_L:'Passo à esquerda',BAS_STEP_R:'Passo à direita',BAS_COSMO_B:'Elevar o cosmo',BAS_COSMO_B_LOOP:'Elevar o cosmo: manter',BAS_DASH_A:'Investida: sair',BAS_DASH_B:'Investida: avançar',BAS_TELEPORT:'Teletransporte',BAS_AGILITY:'Esquiva rápida',BAS_FORWARD:'Andar à frente',BAS_TURN_L:'Virar à esquerda',BAS_TURN_R:'Virar à direita',
+GRD_L:'Defesa: golpe fraco',GRD_H:'Defesa: golpe forte',GRD_BURST:'Defesa: explosão de cosmo',GRD_CLASH:'Choque de golpes',GRD_FUTOBI:'Ser arremessado',GRD_JUST_F:'Defesa perfeita: frente',GRD_JUST_L:'Defesa perfeita: esquerda',GRD_JUST_R:'Defesa perfeita: direita',GRD_KAMAE:'Defender',GRD_KAMAE_A:'Defender: começar',GRD_KAMAE_B:'Defender: manter',GRD_KAMAE_C:'Defender: soltar',SPA_SHINOUTEN:'Golpe máximo (Big Bang)',BAS_HOFUKU_00:'Rastejar 1',BAS_HOFUKU_01:'Rastejar 2'};
+const FAM=/^ATK_(J?D?[LH])(\d+)(.*)$/;
+function chave(l,a){const m=l!='EXT'&&a.match(FAM);return m?'ATK_'+m[1]+(m[2]-ini.primeiros[l][m[1]])+m[3]:a}      // mesmo golpe em lutadores diferentes, pela posição na sequência
+function nomeMov(a,l=P.base){
+  if(l=='EXT'){const x=minhas.find(v=>v.a==a);return x?x.nome+' ('+x.tipo.toLowerCase()+')':a}
+  if(EXATO[a])return EXATO[a];
+  if(a.endsWith('_S')&&!/^(SPA|EXA)/.test(a))return nomeMov(a.slice(0,-2),l)+' (no ar)';
+  let m;
+  if(m=a.match(FAM)){const n=m[2]-ini.primeiros[l][m[1]]+1,v=m[3]?' variação '+m[3].slice(1):'';return 'Golpe '+(m[1].endsWith('L')?'fraco':'forte')+(m[1][0]=='J'?' em pulo':m[1][0]=='D'?' em corrida':'')+' '+n+v}
+  if(m=a.match(/^(SPA|EXA|SP)_(.*)$/)){const ar=m[2].endsWith('_S'),n=(ar?m[2].slice(0,-2):m[2]).replace(/_/g,' ').toLowerCase();return 'Especial '+n.replace(/^./,c=>c.toUpperCase())+(ar?' (no ar)':'')}
+  return a.slice(4).replace(/_/g,' ').toLowerCase().replace(/^./,c=>c.toUpperCase());
+}
+const GRUPOS={BAS:'Movimento',ATK:'Ataques',GRD:'Defesa e dano',SPA:'Especiais',EXA:'Extras do especial'}, especial=a=>/^(SPA|EXA)/.test(a);
+const quem=l=>l=='EXT'?'Minhas animações':ini.nomes[l]||l;
+function avisa(t,c='fraco'){$('aviso').textContent=t;$('aviso').className=c}
+async function api(u,corpo){
+  const r=await fetch(u,corpo?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(corpo)}:{});
+  if(!r.ok)throw Error((await r.json()).erro);return r}
+
+/* ---------- 3D ---------- */
+const cv=$('tela'), gl=cv.getContext('webgl2',{antialias:true});
+const cam={a:.35,b:.12,d:4.2,y:.95}; let prog,U={},vMalha,nMalha,vOssos,nOssos,vMarcas,bMarcas,vFundo,tMat,tCor,vChao,nChao;
+const VS=`#version 300 es
+layout(location=0)in vec3 p;layout(location=1)in vec2 uv;layout(location=2)in vec4 o;layout(location=3)in vec4 w;
+uniform highp sampler2D M;uniform int q;uniform bool fixo;uniform mat4 VP;uniform vec3 desl;uniform float esc;uniform bool assa;uniform bool plano;uniform vec4 janela;out vec2 vuv;out vec3 vp;out vec3 rep;
+void main(){rep=p;if(plano){vuv=uv;vp=p;gl_Position=vec4(uv*janela.xy+janela.zw,0,1);gl_PointSize=1.;return;}if(assa){vuv=uv;vp=p;gl_Position=vec4(uv*2.-1.,0,1);return;}vec3 r=vec3(0);vec4 h=vec4(p,1);
+ if(fixo)r=p;else{for(int i=0;i<4;i++){if(w[i]==0.)continue;int b=int(o[i])*3;r+=w[i]*vec3(dot(h,texelFetch(M,ivec2(b,q),0)),dot(h,texelFetch(M,ivec2(b+1,q),0)),dot(h,texelFetch(M,ivec2(b+2,q),0)));}r=(r-desl)*esc;}
+ r.z=-r.z;vp=r;vuv=uv;gl_Position=VP*vec4(r,1);gl_PointSize=16.-uv.x;}`;
+const FS=`#version 300 es
+precision highp float;uniform sampler2D cor,tinta;uniform bool plano;uniform vec4 lisa;uniform bool ponto,assa;uniform vec4 geral;uniform float temp;uniform int nT;uniform vec4 tP[12],tDe[12],tPara[12];in vec2 vuv;in vec3 vp;in vec3 rep;out vec4 s;
+const vec3 Y=vec3(.299,.587,.114);
+vec3 acerta(vec3 c){
+ vec3 o=c;
+ for(int i=0;i<nT;i++){
+  vec3 d=o-tDe[i].rgb;float l=dot(d,Y);float k=length(d-l)+.45*abs(l);      // a sombra da mesma peça ainda conta como a mesma cor
+  float m=1.-smoothstep(tDe[i].a*.65,tDe[i].a,k);
+  if(tP[i].w>0.){float e=distance(rep,tP[i].xyz);if(tPara[i].a>.5)e=min(e,distance(rep*vec3(-1,1,1),tP[i].xyz));m*=1.-smoothstep(tP[i].w*.8,tP[i].w,e);}
+  float r=dot(o,Y)/max(dot(tDe[i].rgb,Y),.04);vec3 n=r<=1.?tPara[i].rgb*r:mix(tPara[i].rgb,vec3(1),clamp((r-1.)*dot(tDe[i].rgb,Y)/max(1.-dot(tDe[i].rgb,Y),.05),0.,1.));
+  c=mix(c,n,m);}
+ float a=radians(geral.w);vec3 k=vec3(.57735);c=c*cos(a)+cross(k,c)*sin(a)+k*dot(k,c)*(1.-cos(a));
+ c=mix(vec3(dot(c,Y)),c,geral.z);c=(c-.5)*geral.y+.5+geral.x;c+=vec3(temp,0,-temp);return clamp(c,0.,1.);}
+vec3 final(){vec4 t=texture(tinta,vuv);return acerta(texture(cor,vuv).rgb)*(1.-t.a)+t.rgb;}
+void main(){if(assa||(plano&&lisa.a==0.)){s=vec4(final(),1);return;}if(lisa.a>0.){if(ponto&&length(gl_PointCoord-.5)>.5)discard;s=lisa;return;}
+ vec3 n=normalize(cross(dFdx(vp),dFdy(vp)));s=vec4(final()*(.6+.45*abs(dot(n,normalize(vec3(.3,.5,.8))))),1);}`;
+let tVazia,Pi=null,vista=false,linhas=false,ferr=null; const jan={z:1,x:.5,y:.5};
+function novaTex(l,a,f,g,tp,d=null){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,f,l,a,0,g,tp,d);for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,tp==gl.FLOAT?gl.NEAREST:gl.LINEAR);for(const k of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,tp==gl.FLOAT?gl.CLAMP_TO_EDGE:gl.REPEAT);return t}
+function programa(vs,fs){const p=gl.createProgram();for(const[t,f]of[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){const x=gl.createShader(t);gl.shaderSource(x,f);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));gl.attachShader(p,x)}gl.linkProgram(p);return p}
+/* pintura: uma camada por cima da textura. O mapa guarda, para cada ponto da imagem, o lugar dele no corpo: assim o lápis passa de um pedaço da malha para outro sem emenda */
+const VSU=`#version 300 es
+layout(location=0)in vec3 p;layout(location=1)in vec2 uv;layout(location=2)in vec4 n;out vec2 u;out vec3 q;out vec3 m;void main(){u=uv;q=p;m=n.xyz;gl_Position=vec4(uv*2.-1.,0,1);}`;
+function montaPintura(){
+  if(!gl.getExtension('EXT_color_buffer_float'))throw Error('esta placa de vídeo não permite pintar');const f='#version 300 es\nprecision highp float;';
+  const mapa=programa(VSU,f+'in vec3 q;in vec3 m;layout(location=0)out vec4 a;layout(location=1)out vec4 b;void main(){a=vec4(q,1);b=vec4(m,1);}');
+  const cresce=programa(VSU,f+'uniform sampler2D A,B;in vec2 u;layout(location=0)out vec4 a;layout(location=1)out vec4 b;void main(){ivec2 c=ivec2(gl_FragCoord.xy),l=textureSize(A,0)-1;a=texelFetch(A,c,0);b=texelFetch(B,c,0);for(int i=0;i<9&&a.a==0.;i++){ivec2 d=clamp(c+ivec2(i%3-1,i/3-1),ivec2(0),l);a=texelFetch(A,d,0);b=texelFetch(B,d,0);}}');
+  const traco=programa(VSU,f+`uniform sampler2D A,B;uniform bool em3d,espelho;uniform vec3 c,n;uniform vec2 cu;uniform vec4 cor;uniform float r,macio;out vec4 s;
+   void main(){ivec2 k=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(A,k,0);vec3 m=texelFetch(B,k,0).xyz;float d=1e9;
+    if(em3d){if(a.a==0.)discard;if(dot(m,n)>.05)d=distance(a.xyz,c);if(espelho&&dot(m*vec3(-1,1,1),n)>.05)d=min(d,distance(a.xyz*vec3(-1,1,1),c));}else d=distance(gl_FragCoord.xy,cu);
+    float f=1.-smoothstep(r*(1.-macio)-.001*r,r,d);if(f<=0.)discard;s=vec4(cor.rgb,1)*cor.a*f;}`);
+  const u={};for(const[p,n,l]of[[cresce,'cresce',['A','B']],[traco,'traco',['A','B','em3d','espelho','c','n','cu','cor','r','macio']]]){u[n]={};for(const k of l)u[n][k]=gl.getUniformLocation(p,k);gl.useProgram(p);gl.uniform1i(u[n].A,4);gl.uniform1i(u[n].B,5)}
+  gl.useProgram(prog);return{mapa,cresce,traco,u}}
+let ProgP=null;
+function preparaPintura(L,A,imagem){                        // chamada a cada personagem aberto
+  ProgP??=montaPintura();if(Pi){for(const x of[Pi.t,Pi.a,Pi.b,...Pi.hist])gl.deleteTexture(x);gl.deleteFramebuffer(Pi.fb)}
+  gl.activeTexture(gl.TEXTURE6);const d=malhaCpu.slice();for(let i=0;i<d.length;i+=39){const n=normal(i);for(let k=0;k<39;k+=13){d[i+k+5]=n[0];d[i+k+6]=n[1];d[i+k+7]=n[2]}}
+  const[v,b]=vao(d),fbs=[0,1].map(()=>{const a=novaTex(L,A,gl.RGBA32F,gl.RGBA,gl.FLOAT),n=novaTex(L,A,gl.RGBA32F,gl.RGBA,gl.FLOAT),f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,a,0);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,n,0);gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);return{f,a,n}});
+  gl.viewport(0,0,L,A);gl.disable(gl.DEPTH_TEST);gl.bindFramebuffer(gl.FRAMEBUFFER,fbs[0].f);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.useProgram(ProgP.mapa);gl.bindVertexArray(v);gl.drawArrays(gl.TRIANGLES,0,nMalha);
+  gl.useProgram(ProgP.cresce);gl.bindVertexArray(vFundo);for(let i=0;i<8;i++){const o=fbs[i%2],e=fbs[1-i%2];liga(4,o.a);liga(5,o.n);gl.bindFramebuffer(gl.FRAMEBUFFER,e.f);gl.drawArrays(gl.TRIANGLES,0,6)}
+  gl.deleteVertexArray(v);gl.deleteBuffer(b);gl.deleteTexture(fbs[1].a);gl.deleteTexture(fbs[1].n);for(const x of fbs)gl.deleteFramebuffer(x.f);
+  gl.activeTexture(gl.TEXTURE6);const tx=novaTex(L,A,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE),fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tx,0);gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.enable(gl.DEPTH_TEST);gl.useProgram(prog);Pi={L,A,t:tx,fb,a:fbs[0].a,b:fbs[0].n,hist:[]};liga(3,tx);if(imagem)poeCamada(imagem);
+  const e=[],vis=new Set;for(let i=0;i<malhaCpu.length;i+=39)for(const[a,c]of[[0,13],[13,26],[26,0]]){const p=[malhaCpu[i+a+3],malhaCpu[i+a+4]],q=[malhaCpu[i+c+3],malhaCpu[i+c+4]],k=[p.map(x=>x.toFixed(5)).join(),q.map(x=>x.toFixed(5)).join()].sort().join('|');if(vis.has(k))continue;vis.add(k);e.push(0,0,0,...p,...Array(8).fill(0),0,0,0,...q,...Array(8).fill(0))}
+  [Pi.vl]=vao(new Float32Array(e));Pi.nl=e.length/13}
+const liga=(n,t)=>{gl.activeTexture(gl.TEXTURE0+n);gl.bindTexture(gl.TEXTURE_2D,t)};
+function normal(i){const m=malhaCpu,e=[0,1,2].map(k=>m[i+13+k]-m[i+k]),f=[0,1,2].map(k=>m[i+26+k]-m[i+k]),n=cruz(e,f),l=Math.hypot(...n)||1;return n.map(x=>x/l)}
+function copiaCamada(){gl.activeTexture(gl.TEXTURE6);const c=novaTex(Pi.L,Pi.A,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE);gl.bindFramebuffer(gl.FRAMEBUFFER,Pi.fb);gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,Pi.L,Pi.A);gl.bindFramebuffer(gl.FRAMEBUFFER,null);return c}
+function antesDePintar(){Pi.hist.push(copiaCamada());if(Pi.hist.length>12)gl.deleteTexture(Pi.hist.shift())}
+function trocaCamada(t){gl.bindFramebuffer(gl.FRAMEBUFFER,Pi.fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteTexture(Pi.t);Pi.t=t;liga(3,t)}
+function poeCamada(img){liga(3,Pi.t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,img)}
+function dab(p){                                           // uma ponta de lápis: p = {c,n} no corpo ou {cu} na imagem
+  const g=ProgP.u.traco,ap=ferr=='borracha',c=ap?[0,0,0]:rgb($('pCor').value),r=+$('pTam').value;
+  gl.useProgram(ProgP.traco);liga(4,Pi.a);liga(5,Pi.b);gl.bindFramebuffer(gl.FRAMEBUFFER,Pi.fb);gl.viewport(0,0,Pi.L,Pi.A);gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(ap?gl.ZERO:gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniform1i(g.em3d,p.c?1:0);gl.uniform1i(g.espelho,$('pEspelho').checked?1:0);if(p.c){gl.uniform3fv(g.c,p.c);gl.uniform3fv(g.n,p.n)}else gl.uniform2fv(g.cu,p.cu);
+  gl.uniform4f(g.cor,...c,+$('pForca').value);gl.uniform1f(g.r,p.c?r:r*Pi.L*.5);gl.uniform1f(g.macio,+$('pMacio').value);gl.bindVertexArray(vFundo);gl.drawArrays(gl.TRIANGLES,0,6);
+  gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(prog);gl.activeTexture(gl.TEXTURE1);ficha.pintado=true;mudou=true}
+function camadaPng(){const{L,A}=Pi,b=new Uint8ClampedArray(L*A*4);gl.bindFramebuffer(gl.FRAMEBUFFER,Pi.fb);gl.readPixels(0,0,L,A,gl.RGBA,gl.UNSIGNED_BYTE,b);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  for(let i=0;i<b.length;i+=4){const a=b[i+3];if(a&&a<255)for(let k=0;k<3;k++)b[i+k]=b[i+k]*255/a}const c=E('canvas',{width:L,height:A});c.getContext('2d').putImageData(new ImageData(b,L,A),0,0);return c.toDataURL('image/png').split(',')[1]}
+/* a tela dividida: o 3D à esquerda e a malha aberta à direita */
+const larg3=()=>vista&&!Ed?cv.clientWidth/2:cv.clientWidth;
+function escalaJan(){const l=cv.clientWidth-larg3(),a=cv.clientHeight,m=Math.min(l,a)*.94*jan.z;return{l,a,sx:m*Pi.L/Math.max(Pi.L,Pi.A),sy:m*Pi.A/Math.max(Pi.L,Pi.A)}}
+const uvDe=(x,y)=>{const j=escalaJan();return[(x-larg3()-j.l/2)/j.sx+jan.x,(y-j.a/2)/j.sy+jan.y]}, deUv=u=>{const j=escalaJan();return[(u[0]-jan.x)*j.sx+j.l/2+larg3(),(u[1]-jan.y)*j.sy+j.a/2]};
+function desenhaMalhaAberta(){
+  const k=devicePixelRatio,j=escalaJan();gl.viewport(larg3()*k,0,j.l*k,j.a*k);gl.uniform1i(U.plano,1);gl.uniform4f(U.janela,2*j.sx/j.l,-2*j.sy/j.a,-2*jan.x*j.sx/j.l,2*jan.y*j.sy/j.a);gl.uniform4f(U.lisa,0,0,0,0);gl.disable(gl.DEPTH_TEST);
+  gl.bindVertexArray(vFundo);gl.drawArrays(gl.TRIANGLES,0,6);gl.bindVertexArray(vMalha);gl.drawArrays(gl.TRIANGLES,0,nMalha);
+  if(linhas){gl.uniform4f(U.lisa,.95,.76,.19,1);gl.bindVertexArray(Pi.vl);gl.drawArrays(gl.LINES,0,Pi.nl)}
+  gl.uniform1i(U.plano,0);gl.enable(gl.DEPTH_TEST)}
+function acheUv(u){const m=malhaCpu;for(let i=0;i<m.length;i+=39){const ax=m[i+3],ay=m[i+4],bx=m[i+16]-ax,by=m[i+17]-ay,cx=m[i+29]-ax,cy=m[i+30]-ay,d=bx*cy-by*cx;if(!d)continue;const px=u[0]-ax,py=u[1]-ay,s=(px*cy-py*cx)/d,t=(bx*py-by*px)/d;if(s>=0&&t>=0&&s+t<=1)return{i,u:s,v:t}}return null}
+const misto=(h,c)=>malhaCpu[h.i+c]*(1-h.u-h.v)+malhaCpu[h.i+13+c]*h.u+malhaCpu[h.i+26+c]*h.v, lugar=h=>[misto(h,0),misto(h,1),misto(h,2)];
+function mira(e){                                          // o que está debaixo do ponteiro
+  const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;if(vista&&x>larg3())return{x,y,em2:true,uv:uvDe(x,y)};
+  const R=raio(e),k=ficha.escala,h=bate(malhaCpu,[R.o[0]/k,R.o[1]/k+P.chao,-R.o[2]/k],[R.d[0],R.d[1],-R.d[2]],true)[0];return{x,y,h}}
+function mostraPincel(m){
+  const b=$('pincel'),q=$('par'),on=!!ferr&&!Ed;b.hidden=!on||!(m.em2||m.h);q.hidden=true;if(!on)return;
+  const r=+$('pTam').value,px=ferr=='gotas'?5:m.em2?r*.5*escalaJan().sx:r*ficha.escala*cv.clientHeight/(2*Math.tan(.3)*cam.d);b.style.width=b.style.height=Math.max(4,2*px)+'px';b.style.left=m.x+'px';b.style.top=m.y+'px';
+  if(!vista)return;let l=null;if(m.em2){const h=acheUv(m.uv);if(h){const p=lugar(h),k=ficha.escala;l=naTela([p[0]*k,(p[1]-P.chao)*k,-p[2]*k])}}else if(m.h)l=deUv([misto(m.h,3),misto(m.h,4)]);
+  if(l&&l[0]>0&&l[1]>0&&l[0]<cv.clientWidth&&l[1]<cv.clientHeight&&(m.em2?l[0]<larg3():l[0]>larg3())){q.hidden=false;q.style.left=l[0]+'px';q.style.top=l[1]+'px'}}
+const pontoDe=m=>m.em2?{cu:[m.uv[0]*Pi.L,m.uv[1]*Pi.A]}:m.h?{c:lugar(m.h),n:normal(m.h.i)}:null;
+function corDe(m){const u=m.em2?m.uv:m.h&&[misto(m.h,3),misto(m.h,4)];if(!u||(m.em2&&(u[0]<0||u[1]<0||u[0]>1||u[1]>1)))return null;const c=[0,1].map(i=>Math.min([Pi.L,Pi.A][i]-1,Math.max(0,u[i]*[Pi.L,Pi.A][i]|0)));
+  const q=noAssado(()=>{const b=new Uint8Array(4);gl.readPixels(c[0],c[1],1,1,gl.RGBA,gl.UNSIGNED_BYTE,b);return b});return[...q].slice(0,3).map(x=>x/255)}
+function monta3d(){
+  prog=gl.createProgram();
+  for(const[t,f]of[[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,FS]]){const x=gl.createShader(t);gl.shaderSource(x,f);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));gl.attachShader(prog,x)}
+  gl.linkProgram(prog);gl.useProgram(prog);for(const k of['M','q','fixo','VP','desl','esc','cor','lisa','ponto','assa','geral','temp','nT','tP','tDe','tPara','plano','janela','tinta'])U[k]=gl.getUniformLocation(prog,k);
+  gl.uniform1i(U.M,0);gl.uniform1i(U.cor,1);gl.uniform1i(U.tinta,3);gl.activeTexture(gl.TEXTURE3);tVazia=novaTex(1,1,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE);gl.bindTexture(gl.TEXTURE_2D,tVazia);gl.enable(gl.DEPTH_TEST);tMat=gl.createTexture();tCor=gl.createTexture();
+  const c=[];for(let i=-5;i<=5;i++)for(const v of[[i*.4,0,-2],[i*.4,0,2],[-2,0,i*.4],[2,0,i*.4]])c.push(...v,...Array(10).fill(0));
+  [vChao]=vao(new Float32Array(c));nChao=c.length/13;
+  [vFundo]=vao(new Float32Array([[0,0],[1,0],[0,1],[1,0],[0,1],[1,1]].flatMap(u=>[1e3,1e3,1e3,...u,0,0,0,0,0,0,0,0])));
+}
+function vao(d){const v=gl.createVertexArray(),b=gl.createBuffer();gl.bindVertexArray(v);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,d,gl.STATIC_DRAW);
+  let o=0;[3,2,4,4].forEach((n,i)=>{gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,n,gl.FLOAT,false,52,o);o+=n*4});return[v,b]}
+const preso=i=>[...P.repouso[i],0,0,i,0,0,0,1,0,0,0];
+const COR0=()=>({geral:[0,1,1,0],temp:0,trocas:[]}), hex=c=>'#'+c.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join(''), rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+const temCor=()=>!!ficha.pintado||!!ficha.cores&&JSON.stringify(ficha.cores)!=JSON.stringify(COR0());
+function poeCor(c){gl.uniform4fv(U.geral,c.geral);gl.uniform1f(U.temp,c.temp);const n=c.trocas.length;gl.uniform1i(U.nT,n);if(!n)return;
+  gl.uniform4fv(U.tP,c.trocas.flatMap(x=>[...x.p,x.area]));gl.uniform4fv(U.tDe,c.trocas.flatMap(x=>[...x.de,x.tol]));gl.uniform4fv(U.tPara,c.trocas.flatMap(x=>[...x.para,x.espelho?1:0]))}
+function noAssado(f){                                     // desenha a textura final num quadro à parte e entrega a f para ler
+  const L=texCpu.width,A=texCpu.height,fb=gl.createFramebuffer();gl.activeTexture(gl.TEXTURE2);const t=novaTex(L,A,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);gl.viewport(0,0,L,A);gl.disable(gl.DEPTH_TEST);liga(1,tCor);gl.uniform1i(U.assa,1);poeCor(ficha.cores);
+  gl.bindVertexArray(vFundo);gl.drawArrays(gl.TRIANGLES,0,6);gl.bindVertexArray(vMalha);gl.drawArrays(gl.TRIANGLES,0,nMalha);
+  const r=f(L,A);gl.uniform1i(U.assa,0);gl.enable(gl.DEPTH_TEST);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(fb);gl.deleteTexture(t);gl.activeTexture(gl.TEXTURE1);return r}
+function assaTextura(){const[b,L,A]=noAssado((L,A)=>{const b=new Uint8ClampedArray(L*A*4);gl.readPixels(0,0,L,A,gl.RGBA,gl.UNSIGNED_BYTE,b);return[b,L,A]});
+  const c=E('canvas',{width:L,height:A});c.getContext('2d').putImageData(new ImageData(b,L,A),0,0);return c.toDataURL('image/png').split(',')[1]}
+function poeMatrizes(m,n){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tMat);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,P.ossos.length*3,n,0,gl.RGBA,gl.FLOAT,m);for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST)}
+function pontoOsso(i,q){const b=(q*P.ossos.length+i)*12,r=[...P.repouso[i],1];return[0,1,2].map(c=>r.reduce((s,x,k)=>s+x*anim.m[b+c*4+k],0))}
+function vp(){                                             // perspectiva x câmera, em ordem de coluna
+  const {a,b,d}=cam,ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),alvo=[0,cam.y,0];
+  const z=[sa*cb,sb,ca*cb],x=[ca,0,-sa],y=[-sa*sb,cb,-ca*sb],olho=z.map((v,i)=>alvo[i]+v*d),D=(u,v)=>u[0]*v[0]+u[1]*v[1]+u[2]*v[2];
+  const f=1/Math.tan(.3),r=larg3()/cv.clientHeight,n=.05,l=60,V=[x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-D(x,olho),-D(y,olho),-D(z,olho),1],o=[];
+  for(let c=0;c<4;c++){const[v0,v1,v2,v3]=V.slice(c*4,c*4+4);o.push(v0*f/r,v1*f,(l+n)/(n-l)*v2+2*l*n/(n-l)*v3,-v2)}return o}
+function desenha(limpo){
+  const L=cv.clientWidth*devicePixelRatio|0,A=cv.clientHeight*devicePixelRatio|0;if(cv.width!=L||cv.height!=A){cv.width=L;cv.height=A}
+  gl.viewport(0,0,L,A);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);if(Ed&&!limpo)return desenhaEd();if(!P||!anim||!L)return;gl.viewport(0,0,limpo?L:larg3()*devicePixelRatio,A);
+  const q=Math.min(quadro|0,anim.n-1),w=pontoOsso(P.iWaist,q);
+  gl.uniform1i(U.q,q);gl.uniformMatrix4fv(U.VP,false,vp());gl.uniform1f(U.esc,ficha.escala);gl.uniform3f(U.desl,$('centro').checked?w[0]:0,anim.piso,$('centro').checked?w[2]:0);
+  gl.uniform1i(U.ponto,0);
+  if(!limpo){gl.uniform1i(U.fixo,1);gl.uniform4f(U.lisa,.35,.39,.72,1);gl.bindVertexArray(vChao);gl.drawArrays(gl.LINES,0,nChao)}
+  gl.uniform1i(U.fixo,0);gl.uniform4f(U.lisa,0,0,0,0);poeCor(verOriginal?COR0():ficha.cores);liga(3,verOriginal||!Pi?tVazia:Pi.t);gl.bindVertexArray(vMalha);gl.drawArrays(gl.TRIANGLES,0,nMalha);
+  if(limpo)return;if(vista){desenhaMalhaAberta();gl.viewport(0,0,larg3()*devicePixelRatio,A);if(verOriginal)liga(3,Pi.t)}gl.disable(gl.DEPTH_TEST);
+  if($('verOssos').checked){gl.uniform4f(U.lisa,.37,.83,1,1);gl.bindVertexArray(vOssos);gl.drawArrays(gl.LINES,0,nOssos)}
+  const vivos=efs.filter(e=>q>=e.quadro&&q<e.quadro+12);     // o jogo não diz a duração na lista: o ponto fica 12 quadros
+  if(vivos.length){gl.bindVertexArray(vMarcas);gl.bindBuffer(gl.ARRAY_BUFFER,bMarcas);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vivos.flatMap(e=>preso(e.i))),gl.DYNAMIC_DRAW);gl.uniform1i(U.ponto,1);gl.uniform4f(U.lisa,.95,.76,.19,1);gl.drawArrays(gl.POINTS,0,vivos.length)}
+  gl.enable(gl.DEPTH_TEST);
+}
+let antes=0;
+function laco(t){
+  const dt=Math.min(.1,(t-antes)/1000);antes=t;
+  if(tocando&&anim&&anim.n>1){quadro=(quadro+dt*($('lento').checked?15:60))%anim.n;$('linha').value=quadro|0}
+  if(anim)$('quadro').textContent=anim.n>1?(quadro|0)+' / '+(anim.n-1):'';
+  document.querySelectorAll('#listaEf button').forEach((b,i)=>b.classList.toggle('vivo',quadro>=efs[i]?.quadro&&quadro<efs[i].quadro+12));
+  desenha();requestAnimationFrame(laco)}
+let arr=null;
+cv.onpointerdown=e=>{
+  if(pegando){pegaCor(e);return}
+  const m=P&&!Ed&&(ferr||vista)?mira(e):null;
+  if(m&&ferr&&e.button==0){if(ferr=='gotas'){const c=corDe(m);if(c){$('pCor').value=hex(c);ferramenta('lapis');mostraPincel(m)}return}
+    const p=pontoDe(m);if(p){cv.setPointerCapture(e.pointerId);mostraPincel(m);antesDePintar();dab(p);arr={pinta:true,x:e.clientX,y:e.clientY,em2:!!m.em2};return}}
+  cv.setPointerCapture(e.pointerId);arr={x:e.clientX,y:e.clientY,move2:m?.em2,sobe:e.button==1||e.shiftKey||(e.button==2&&!ferr)};
+  if(Ed&&!arr.sobe){const j=Ed.perto(e);if(j){Ed.guarda();arr.j=j;Ed.escolhe(j.k)}}};
+cv.onpointerup=cv.onpointercancel=()=>{if(arr?.j&&arr.moveu)Ed.solta(arr.j);arr=null};
+cv.oncontextmenu=e=>e.preventDefault();cv.onmousedown=e=>{if(e.button==1)e.preventDefault()};
+function vaiY(y){cam.y=Math.max(-.2,Math.min(3.2,y));$('altura').value=cam.y}
+function olha(o){                                          // rosto, corpo inteiro ou pés, na medida do personagem aberto
+  const q=Ed?Ed.J.queixo[1]*ALT:P?(P.repouso[P.ossos.indexOf('Head')]?.[1]-P.chao)*ficha.escala||P.altura*ficha.escala*.88:1.5;
+  cam.b=0;const cabe=m=>m/(Math.tan(.3)*Math.min(1,larg3()/cv.clientHeight));cam.d=o=='rosto'?Math.max(1.1,cabe(.25)):o=='pes'?cabe(.62):4.2;vaiY(o=='rosto'?q+.06:o=='pes'?.35:.95)}
+cv.onpointerleave=()=>{$('pincel').hidden=$('par').hidden=true};
+cv.onpointermove=e=>{
+  if(arr?.pinta){const n=Math.min(24,Math.max(1,Math.ceil(Math.hypot(e.clientX-arr.x,e.clientY-arr.y)/Math.max(2,$('pincel').offsetWidth/6)))),x=arr.x,y=arr.y;let m;for(let i=1;i<=n;i++){m=mira({clientX:x+(e.clientX-x)*i/n,clientY:y+(e.clientY-y)*i/n});if(!!m.em2==arr.em2){const p=pontoDe(m);if(p)dab(p)}}arr.x=e.clientX;arr.y=e.clientY;mostraPincel(m);return}
+  if(P&&ferr&&!Ed&&!arr)mostraPincel(mira(e));
+  if(arr?.move2){const j=escalaJan();jan.x-=(e.clientX-arr.x)/j.sx;jan.y-=(e.clientY-arr.y)/j.sy;arr.x=e.clientX;arr.y=e.clientY;return}
+  if(!arr)return;const dx=e.clientX-arr.x,dy=e.clientY-arr.y;arr.x=e.clientX;arr.y=e.clientY;arr.moveu=true;
+  if(arr.j){Ed.arrasta(arr.j,dx,dy);return}
+  if(arr.sobe){vaiY(cam.y+dy*2*Math.tan(.3)*cam.d/cv.clientHeight);return}
+  cam.a-=dx*.008;cam.b=Math.max(-.3,Math.min(1.4,cam.b+dy*.006))};
+cv.addEventListener('wheel',e=>{e.preventDefault();
+  if(vista&&!Ed&&P){const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;if(x>larg3()){const a=uvDe(x,y);jan.z=Math.max(.5,Math.min(40,jan.z*Math.exp(-e.deltaY*.0015)));const b=uvDe(x,y);jan.x+=a[0]-b[0];jan.y+=a[1]-b[1];return}}
+  cam.d=Math.max(.5,Math.min(12,cam.d*Math.exp(e.deltaY*.001)))},{passive:false});
+
+/* ---------- personagem ---------- */
+const podeSair=()=>!mudou&&!Ed||confirm('Há mudanças que não foram salvas. Continuar mesmo assim?');
+async function abre(corpo){
+  if(!podeSair())return;
+  avisa('Abrindo…');
+  try{const p=await(await api('/api/abre',corpo)).json();if(p.fonte){fechaEd();await abreEd(p);return}
+    await poePersonagem(p);mudou=false;avisa((ficha.nome||corpo.modelo||corpo.importado)+' aberto, '+p.triangulos.toLocaleString('pt-BR')+' triângulos.')
+  }catch(e){avisa('Não abriu: '+e.message,'erro')}
+}
+const poeTextura=(alvo,img)=>{gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,alvo);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)};
+async function poePersonagem(p,conserva){                   // conserva: a ficha continua depois de mexer no esqueleto
+  const[malha,img]=await Promise.all([api('/api/malha?id='+p.id).then(r=>r.arrayBuffer()),api('/api/textura?id='+p.id).then(r=>r.blob()).then(createImageBitmap)]);
+  const velhas=conserva&&ficha;fechaEd();ferramenta(null);P=p;P.iWaist=p.ossos.indexOf('Waist');anim=null;atual=null;efs=[];
+  const d=malhaCpu=new Float32Array(malha);[vMalha]=vao(d);nMalha=d.length/13;
+  const l=new Float32Array(p.linhas.flatMap(([a,b])=>[...preso(a),...preso(b)]));[vOssos]=vao(l);nOssos=l.length/13;[vMarcas,bMarcas]=vao(new Float32Array(13));
+  texCpu=E('canvas',{width:img.width,height:img.height});texCpu.getContext('2d',{willReadFrequently:true}).drawImage(img,0,0);poeTextura(tCor,img);const camada=velhas?copiaCamada():null,img2=!velhas&&p.pintura?await createImageBitmap(await(await api('/api/pintura?id='+p.id)).blob(),{premultiplyAlpha:'premultiply'}):null;preparaPintura(img.width,img.height,img2);if(camada)trocaCamada(camada);
+  ficha=velhas||p.ficha||{nome:'',titulo:'',grupo:'Bronze',tamanho:'medio',escala:1,movimentos:Object.fromEntries(p.movimentos.map(a=>[a,p.base+':'+a])),particulas:{}};
+  ficha.cores??=COR0();if(!velhas)retrato=p.retrato;await atualizaMinhas();mostraDados();mostraCores();montaMovs();poseT();$('dados').disabled=$('salvar').disabled=false;$('vazio').hidden=true;paineis()}
+
+/* ---------- editor de esqueleto ---------- */
+const PT={queixo:'Queixo',ombro:'Ombro',cotovelo:'Cotovelo',pulso:'Pulso',quadril:'Quadril',joelho:'Joelho',tornozelo:'Tornozelo',polegar2:'Polegar: meio',Thumb_a:'Polegar: base',Thumb_b:'Polegar: ponta',Index_a:'Indicador: base',Index_b:'Indicador: ponta',Middle_a:'Médio: base',Middle_b:'Médio: ponta',Ring_a:'Anelar: base',Ring_b:'Anelar: ponta',Pinky_a:'Mínimo: base',Pinky_b:'Mínimo: ponta',asa_raiz:'Asa: raiz, nas costas',asa_topo:'Asa: topo',asa_meio:'Asa: meio',asa_ponta:'Asa: ponta'};
+const LIGA=[['ombro','cotovelo'],['cotovelo','pulso'],['quadril','joelho'],['joelho','tornozelo'],['pulso','Thumb_a'],['Thumb_a','polegar2'],['polegar2','Thumb_b'],...['Index','Middle','Ring','Pinky'].flatMap(d=>[['pulso',d+'_a'],[d+'_a',d+'_b']])], LIGA_ASA=[['asa_raiz','asa_topo'],['asa_topo','asa_meio'],['asa_meio','asa_ponta']], ALT=1.73;
+const PT_FIO={cintura:'cintura',barra:'barra',raiz:'raiz',meio:'meio',ponta:'ponta',largura:'largura'},parteDe=k=>k.match(/^(roupa|capa|cabelo|cauda|corrente|cachecol|elmo)_/)?.[1],naLinha=k=>k=='queixo'||/^(capa|cabelo)_(raiz|meio|ponta)$/.test(k);      // naLinha: só anda no meio do corpo
+const eixos=()=>{const{a,b}=cam,ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b);return{z:[sa*cb,sb,ca*cb],x:[ca,0,-sa],y:[-sa*sb,cb,-ca*sb]}};
+const pot=(u,v)=>u[0]*v[0]+u[1]*v[1]+u[2]*v[2], cruz=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+function naTela(p){const m=vp(),r=[0,1,3].map(i=>m[i]*p[0]+m[4+i]*p[1]+m[8+i]*p[2]+m[12+i]);return[(r[0]/r[2]+1)/2*larg3(),(1-r[1]/r[2])/2*cv.clientHeight]}
+function raio(e){const r=cv.getBoundingClientRect(),X=(e.clientX-r.left)/larg3()*2-1,Y=1-(e.clientY-r.top)/r.height*2,{x,y,z}=eixos(),k=Math.tan(.3),as=larg3()/r.height;return{o:z.map((v,i)=>[0,cam.y,0][i]+v*cam.d),d:z.map((v,i)=>-v+x[i]*X*k*as+y[i]*Y*k)}}
+function bate(d,o,dir,frente){                             // triângulos no caminho do raio, já nas medidas da malha; frente: só o primeiro
+  const r=[],[ox,oy,oz]=o,[dx,dy,dz]=dir;let m=1e9;for(let i=0;i<d.length;i+=39){const ax=d[i],ay=d[i+1],az=d[i+2],ex=d[i+13]-ax,ey=d[i+14]-ay,ez=d[i+15]-az,fx=d[i+26]-ax,fy=d[i+27]-ay,fz=d[i+28]-az,hx=dy*fz-dz*fy,hy=dz*fx-dx*fz,hz=dx*fy-dy*fx,q=ex*hx+ey*hy+ez*hz;if(q<1e-12&&q>-1e-12)continue;
+    const sx=ox-ax,sy=oy-ay,sz=oz-az,u=(sx*hx+sy*hy+sz*hz)/q;if(u<0||u>1)continue;const gx=sy*ez-sz*ey,gy=sz*ex-sx*ez,gz=sx*ey-sy*ex,v=(dx*gx+dy*gy+dz*gz)/q;if(v<0||u+v>1)continue;const t=(fx*gx+fy*gy+fz*gz)/q;if(t<=0||(frente&&t>=m))continue;m=t;if(frente)r[0]={t,i,u,v};else r.push({t,i,u,v})}
+  return r.sort((a,b)=>a.t-b.t)}
+async function abreEd(f){
+  const[malha,img]=await Promise.all([api('/api/fonte_malha?f='+f.fonte).then(r=>r.arrayBuffer()),api('/api/fonte_textura?f='+f.fonte).then(r=>r.blob()).then(createImageBitmap)]);
+  if(pegando)$('pegar').click();const d=new Float32Array(malha);for(let i=0;i<d.length;i+=13){d[i]*=ALT;d[i+1]*=ALT;d[i+2]*=-ALT}
+  const tx=gl.createTexture();poeTextura(tx,img);const[v]=vao(d),[vl,bl]=vao(new Float32Array(13)),[vr,br]=vao(new Float32Array(13));
+  Ed={f,J:structuredClone(f.juntas),base:null,hist:[],sel:'ombro',d,v,n:d.length/13,vl,bl,vr,br,nr:0,tx,
+    mundo:(k,s)=>{const p=Ed.J[k];return[p[0]*s*ALT,p[1]*ALT,p[2]*ALT]},
+    todas:()=>Object.keys(Ed.J).flatMap(k=>naLinha(k)?[{k,s:1}]:[{k,s:1},{k,s:-1}]),
+    guarda(){Ed.hist.push(JSON.stringify(Ed.J));if(Ed.hist.length>60)Ed.hist.shift();Ed.zera()},
+    zera(){Ed.base=null;for(const[i,v,x]of[['eTam',100,'%'],['eLar',100,'%'],['eSob',0,'%']]){$(i).value=v;$(i+'T').textContent=v+x}},
+    perto(e){const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let m=null,md=15;for(const j of Ed.todas()){const q=naTela(Ed.mundo(j.k,j.s)),d=Math.hypot(q[0]-x,q[1]-y)-(j.k==Ed.sel?3:0);if(d<md){md=d;m=j}}return m},
+    asa(){const tem=!!Ed.J.asa_raiz;$('asaOn').value=tem?'1':'';$('asaOn').disabled=!f.asa;$('asaDica').textContent=!f.asa?'Este modelo usa outro lutador como base; o esqueleto com asas só existe sobre o Seiya.':tem?'Quatro pontos em cada asa. Ela se mexe nos golpes.':f.achou?'Achei asas neste modelo. No Comum, elas ficam duras, presas ao peito.':'Com asas: para modelos que já têm asas na malha. Ele move as asas, não as cria.';$('ponto').replaceChildren(...[...Object.keys(PT).filter(k=>Ed.J[k]),...Object.keys(Ed.J).filter(parteDe)].map(k=>new Option(Ed.nome(k),k)));$('partes').disabled=!f.asa;$('partes').lastChild.replaceChildren(...Object.entries(f.nomes_partes).map(([k,n])=>{const c=E('input',{type:'checkbox',checked:Object.keys(Ed.J).some(x=>parteDe(x)==k),onchange:()=>Ed.parte(k,c.checked)});return E('label',{className:'marca'},c,n)}));Ed.pega();Ed.escolhe(Ed.J[Ed.sel]?Ed.sel:'ombro')},
+    nome:k=>PT[k]||f.nomes_partes[parteDe(k)]+': '+PT_FIO[k.split('_')[1]],
+    parte(k,com){Ed.guarda();const l=Object.keys(f.partes).filter(x=>parteDe(x)==k);for(const x of l)if(com)Ed.J[x]=[...f.partes[x]];else delete Ed.J[x];Ed.asa();if(com)Ed.escolhe(l.at(-2))},
+    pega(){                                                  // pinta de rosa a malha que as partes marcadas vão mexer
+      clearTimeout(Ed.rel);if(!Object.keys(Ed.J).some(parteDe)){Ed.nr=0;$('parteDica').textContent='Marque o que o modelo tem. Dá para combinar, inclusive com asas.';return}
+      Ed.rel=setTimeout(async()=>{const e=Ed,j=JSON.stringify(e.J);try{const r=await(await api('/api/parte_malha',{fonte:f.fonte,juntas:e.J})).json();if(Ed!=e||JSON.stringify(e.J)!=j)return;
+        const b=new Float32Array(r.triangulos.length*39);r.triangulos.forEach((t,i)=>b.set(e.d.subarray(t*39,t*39+39),i*39));gl.bindVertexArray(e.vr);gl.bindBuffer(gl.ARRAY_BUFFER,e.br);gl.bufferData(gl.ARRAY_BUFFER,b,gl.DYNAMIC_DRAW);e.nr=b.length/13;
+        $('parteDica').textContent=r.erro||'Em rosa: a malha que vai balançar. Ponha os pontos sobre a parte até o rosa cobrir só ela. "Largura" abre ou fecha a área.'}catch(x){$('parteDica').textContent='Não consegui marcar a malha: '+x.message}},250)},
+    escolhe(k){Ed.sel=k;$('ponto').value=k;Ed.numeros()},
+    numeros(){const p=Ed.J[Ed.sel];['jx','jy','jz'].forEach((i,k)=>$(i).value=p[k].toFixed(3));$('jx').disabled=naLinha(Ed.sel)},
+    arrasta({k,s},dx,dy){const{x,y}=eixos(),e=2*Math.tan(.3)*cam.d/cv.clientHeight/ALT,p=Ed.J[k];for(let i=0;i<3;i++)p[i]+=(x[i]*dx-y[i]*dy)*e*(i==0?s:1);p[0]=naLinha(k)?0:Math.max(parteDe(k)?0:.002,p[0]);Ed.numeros()},
+    solta({k,s}){Ed.pega();const z=eixos().z;if(parteDe(k)||!$('noMeio').checked||k=='queixo'||Math.abs(z[2])<.8)return;      // só acerta a profundidade, e só de frente ou de costas: de lado, o encaixe levava o ombro para o centro do corpo
+      const w=Ed.mundo(k,s),o=[w[0],w[1],w[2]+9*ALT],d=[0,0,-9*ALT],r=bate(Ed.d,[o[0],o[1],-o[2]],[d[0],d[1],-d[2]]).map(x=>x.t),u=[];
+      for(const t of r)if(!u.length||t-u.at(-1)>1e-4)u.push(t);let m=null;for(let i=0;i+1<u.length;i+=2){const c=(u[i]+u[i+1])/2;if(m==null||Math.abs(c-1)<Math.abs(m-1))m=c}
+      if(m==null){avisa('"'+PT[k]+'" está fora do corpo.','erro');return}avisa('"'+PT[k]+'" no meio da malha.');Ed.J[k][2]=(o[2]+d[2]*m)/ALT;Ed.numeros()}};
+  Ed.asa();$('juntas').replaceChildren(E('b'));Ed.zera();Ed.escolhe('ombro');$('rumo').hidden=!f.novo;
+  $('vazio').hidden=true;$('juntas').hidden=false;$('toca').hidden=$('efeitos').hidden=true;cam.a=0;cam.b=0;$('pose').textContent='Esqueleto de '+f.nome.replace(/_/g,' ');$('poseDe').textContent='Pontos amarelos: juntas. Os dois lados se movem juntos.';aba('esqueleto');paineis();
+  avisa(f.achou&&!Ed.J.asa_raiz?'Achei asas neste modelo: em Tipo de esqueleto, escolha "Com asas" se quiser que elas se mexam.':'Confira as juntas e clique em Aplicar esqueleto.')}
+function fechaEd(){if(!Ed)return;gl.deleteTexture(Ed.tx);liga(1,tCor);Ed=null;$('juntas').hidden=true;$('toca').hidden=false}
+function desenhaEd(){
+  gl.uniformMatrix4fv(U.VP,false,vp());gl.uniform1i(U.fixo,1);gl.uniform1i(U.ponto,0);gl.uniform4f(U.lisa,.35,.39,.72,1);gl.bindVertexArray(vChao);gl.drawArrays(gl.LINES,0,nChao);
+  gl.uniform4f(U.lisa,0,0,0,0);poeCor(COR0());liga(3,tVazia);liga(1,Ed.tx);gl.bindVertexArray(Ed.v);gl.drawArrays(gl.TRIANGLES,0,Ed.n);if(Ed.nr){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthFunc(gl.LEQUAL);gl.uniform4f(U.lisa,1,.25,.62,.6);gl.bindVertexArray(Ed.vr);gl.drawArrays(gl.TRIANGLES,0,Ed.nr);gl.disable(gl.BLEND);gl.depthFunc(gl.LESS);gl.uniform4f(U.lisa,0,0,0,0)}liga(1,tCor);if(Pi)liga(3,Pi.t);liga(1,tCor);
+  const l=[],v=(p,k='')=>l.push(p[0],p[1],-p[2],/^[A-Z]|2/.test(k)?8:0,...Array(9).fill(0)),J=Ed.J,c=[0,J.quadril[1]*ALT,J.quadril[2]*ALT],n=[0,J.ombro[1]*ALT,J.ombro[2]*ALT];
+  v(c);v(n);v(n);v(Ed.mundo('queixo',1));for(const s of[1,-1]){v(c);v(Ed.mundo('quadril',s));v(n);v(Ed.mundo('ombro',s));for(const[a,b]of[...LIGA,...(J.asa_raiz?LIGA_ASA:[]),...Object.keys(J).filter(k=>/_(raiz|cintura)$/.test(k)&&parteDe(k)).flatMap(k=>{const p=parteDe(k)+'_';return p=='roupa_'?[[k,p+'barra']]:[[k,p+'meio'],[p+'meio',p+'ponta'],[p+'meio',p+'largura']]})]){v(Ed.mundo(a,s));v(Ed.mundo(b,s))}}
+  const nl=l.length/13,pt=Ed.todas();for(const j of pt)v(Ed.mundo(j.k,j.s),j.k);const ns=pt.length;for(const j of pt)if(j.k==Ed.sel)v(Ed.mundo(j.k,j.s),j.k);
+  gl.disable(gl.DEPTH_TEST);gl.bindVertexArray(Ed.vl);gl.bindBuffer(gl.ARRAY_BUFFER,Ed.bl);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(l),gl.DYNAMIC_DRAW);
+  gl.uniform4f(U.lisa,.37,.83,1,1);gl.drawArrays(gl.LINES,0,nl);gl.uniform1i(U.ponto,1);gl.uniform4f(U.lisa,.95,.76,.19,1);gl.drawArrays(gl.POINTS,nl,ns);gl.uniform4f(U.lisa,1,1,1,1);gl.drawArrays(gl.POINTS,nl+ns,l.length/13-nl-ns);gl.enable(gl.DEPTH_TEST);
+  const q=naTela(Ed.mundo(Ed.sel,1)),b=$('juntas').children[0];b.textContent=Ed.nome(Ed.sel);b.style.left=q[0]+'px';b.style.top=q[1]+'px'}
+function todoEsqueleto(){                                    // tamanho em volta do chão, largura em volta do centro do corpo
+  if(!Ed.base){Ed.hist.push(JSON.stringify(Ed.J));Ed.base=structuredClone(Ed.J)}
+  const t=$('eTam').value/100,l=$('eLar').value/100,y=$('eSob').value/100;$('eTamT').textContent=$('eTam').value+'%';$('eLarT').textContent=$('eLar').value+'%';$('eSobT').textContent=$('eSob').value.replace('.',',')+'%';
+  for(const k in Ed.J){const b=Ed.base[k];Ed.J[k]=[b[0]*t*l,b[1]*t+y,b[2]*t]}Ed.numeros()}
+async function espera(txt,pedidoInicial){                    // trabalho demorado, com o tempo correndo na tela
+  const t0=Date.now();$('ocupado').hidden=false;$('ocupadoTxt').textContent=txt;const rel=setInterval(()=>$('ocupadoSeg').textContent=Math.round((Date.now()-t0)/1000)+' s',500);$('ocupadoSeg').textContent='';
+  try{const{tarefa}=await(await pedidoInicial).json();for(;;){await new Promise(r=>setTimeout(r,500));const t=await(await api('/api/tarefa?n='+tarefa)).json();if(t.erro)throw Error(t.erro);if(t.pronto)return t.resultado}}
+  finally{clearInterval(rel);$('ocupado').hidden=true}}
+async function escolhe(tipo){avisa('Escolha o arquivo na janela do Windows.');const{caminho}=await(await api('/api/escolhe',{tipo})).json();avisa(caminho?'':'Nenhum arquivo escolhido.');return caminho}
+async function carregaModelo(caminho){
+  if(!podeSair())return;
+  try{caminho??=await escolhe('modelo');if(!caminho)return;const f=await espera('Lendo o modelo no Blender…',api('/api/importa_modelo',{caminho}));P=null;ficha=null;retrato=null;mudou=false;$('dados').disabled=$('salvar').disabled=true;$('movs').replaceChildren();fechaEd();await abreEd(f);recarregaModelos();
+    avisa(`Modelo carregado${f.triangulos_antes>f.triangulos?`, reduzido de ${f.triangulos_antes.toLocaleString('pt-BR')} para ${f.triangulos.toLocaleString('pt-BR')} triângulos`:''}. ${f.cor?'':'O arquivo veio sem textura de cor. '}${f.esqueleto?'As juntas vieram do esqueleto do arquivo.':'As juntas são um palpite: confira antes de aplicar.'}`,f.cor?'ok':'erro')}
+  catch(e){avisa('Não carregou: '+e.message,'erro')}}
+
+/* ---------- cores ---------- */
+const GERAL=[['cBrilho',0],['cContraste',1],['cSat',2],['cMatiz',3]];
+function mostraCores(){const c=ficha.cores;for(const[i,k]of GERAL)$(i).value=c.geral[k];$('cTemp').value=c.temp;
+  $('trocas').replaceChildren(...c.trocas.map((x,i)=>{
+    const ouve=(e,f)=>{e.oninput=()=>{f(e);mudou=true};return e},r=(rot,min,max,v,f)=>{const id='tr'+i+rot,e=ouve(E('input',{type:'range',id,min,max,step:.01,value:v}),f);return[E('label',{className:'dupla',htmlFor:id},rot),e]};
+    const para=ouve(E('input',{type:'color',value:hex(x.para)}),e=>x.para=rgb(e.value));para.setAttribute('aria-label','Cor nova');
+    return E('div',{className:'cartao'},E('div',{className:'topo'},Object.assign(E('span',{className:'amostra',title:'Cor de agora'}),{style:'background:'+hex(x.de)}),'vira',para,E('button',{className:'bt',textContent:'Remover',onclick(){c.trocas.splice(i,1);mudou=true;mostraCores()}})),
+      ...r('Cores parecidas que entram',.03,.6,x.tol,e=>x.tol=+e.value),...r('Área em volta do clique (no fim: corpo todo)',.05,2,x.area||2,e=>x.area=+e.value>=1.99?0:+e.value),
+      E('label',{className:'marca'},ouve(E('input',{type:'checkbox',checked:x.espelho}),e=>x.espelho=e.checked),'Nos dois lados'))}))}
+function pegaCor(e){
+  const m=mira(e).h;if(!m){avisa('Clique em cima do personagem.','erro');return}
+  const a=malhaCpu,i=m.i,w=[1-m.u-m.v,m.u,m.v],mist=c=>w[0]*a[i+c]+w[1]*a[i+13+c]+w[2]*a[i+26+c],fr=v=>v-Math.floor(v),x=Math.min(texCpu.width-3,Math.max(2,fr(mist(3))*texCpu.width|0)),y=Math.min(texCpu.height-3,Math.max(2,fr(mist(4))*texCpu.height|0)),q=texCpu.getContext('2d').getImageData(x-2,y-2,5,5).data,c=[0,1,2].map(j=>{const v=[];for(let t=j;t<100;t+=4)v.push(q[t]);return v.sort((r,s)=>r-s)[12]/255});
+  $('pegar').click();ficha.cores.trocas.push({p:[mist(0),mist(1),mist(2)],area:.35,de:c,para:c,tol:.22,espelho:true});mudou=true;mostraCores();avisa('Cor escolhida. Defina a cor nova no cartão.')}
+
+/* ---------- animações de fora ---------- */
+function listaMovs(rotulo){return[new Option(rotulo,''),...P.movimentos.map(m=>new Option(nomeMov(m),m))]}
+function usaEm(m,v){ficha.movimentos[m]=v;mudou=true;montaMovs();atualizaMinhas();mostra(m);document.querySelector(`.mov[data-a="${m}"]`)?.scrollIntoView({block:'center'})}
+async function atualizaMinhas(l){
+  if(l)minhas=l;$('contaMinhas').textContent='('+minhas.length+')';const pode=P&&!Ed&&ficha;
+  $('minhas').replaceChildren(...(minhas.length?minhas.map(x=>{
+    const v='EXT:'+x.a,em=pode?P.movimentos.filter(m=>ficha.movimentos[m]==v):[],s=E('select',{},...(pode?listaMovs('Usar em…'):[]));s.setAttribute('aria-label','Usar '+x.nome+' em');s.onchange=()=>{if(s.value)usaEm(s.value,v)};
+    return E('div',{className:'cartao'},E('div',{className:'topo'},E('span',{},x.nome,E('small',{className:'fraco',textContent:' '+x.tipo+', '+x.q+' quadros'})),E('button',{className:'bt',textContent:'▶',title:'Ver '+x.nome,onclick:()=>toca('EXT',x.a,x.nome)})),
+      ...(pode?[E('p',{className:em.length?'ok':'fraco',style:'margin:6px 0',textContent:em.length?'Vale em: '+em.map(m=>nomeMov(m)).join(', '):'Guardada, sem uso neste personagem'}),s]:[]))}):[E('p',{className:'dica',textContent:'Nenhuma ainda.'})]))}
+function mostraClipes(r){
+  $('clipes').replaceChildren(...r.clipes.map(c=>{
+    const id='cl'+c.n,campo=(rot,el)=>E('span',{},Object.assign(E('label',{className:'rot',textContent:rot}),{htmlFor:el.id}),el),num=(k,v,p)=>E('input',{className:'campo',type:'number',id:id+k,...p,value:v});
+    const nome=E('input',{className:'campo',id:id+'n',value:c.nome,maxLength:60}),tipo=E('select',{id:id+'t'},...ini.tipos.map(t=>new Option(t))),a=num('a',0,{min:0,max:c.quadros}),b=num('b',c.quadros,{min:1,max:c.quadros}),v=num('v',1,{min:.1,max:10,step:.1}),par=E('input',{type:'checkbox'});
+    const onde=E('select',{id:id+'u'},...(P&&!Ed?listaMovs('Só guardar, sem trocar nada'):[new Option('Só guardar, sem trocar nada','')]));
+    const corpo=()=>({arquivo:r.arquivo,n:c.n,inicio:+a.value,fim:+b.value,velocidade:+v.value,parado:par.checked,nome:nome.value,tipo:tipo.value});
+    tipo.onchange=()=>par.checked=['Correr','Andar'].includes(tipo.value);
+    const ver=async()=>{if(!P||Ed){avisa('Abra um personagem para ver a animação nele.','erro');return}try{await api('/api/anim_prova',corpo());await toca('EXT','PROVA',nome.value)}catch(e){avisa('Não mostrou: '+e.message,'erro')}};
+    for(const x of[a,b,v,par])x.addEventListener('change',ver);
+    return E('div',{className:'cartao'},campo('Nome',nome),campo('Tipo',tipo),E('div',{className:'par'},campo('Começa no quadro',a),campo('Termina no quadro',b)),campo('Velocidade (1 = a do arquivo)',v),campo('Usar em',onde),E('label',{className:'marca',style:'margin-top:8px'},par,'Tirar o avanço (corre no lugar)'),c.aviso?E('p',{className:'dica',textContent:c.aviso}):'',
+      E('div',{className:'linhaBt'},E('button',{className:'bt',textContent:'Ver no personagem',onclick:ver}),E('button',{className:'bt forte',textContent:'Adicionar',async onclick(){this.disabled=true;try{const g=await(await api('/api/anim_guarda',corpo())).json();const antes=new Set(minhas.map(x=>x.a)),nova=g.minhas.find(x=>!antes.has(x.a));await atualizaMinhas(g.minhas);if(P&&!Ed)montaMovs();if(onde.value&&nova&&P&&!Ed){usaEm(onde.value,'EXT:'+nova.a);avisa('"'+nome.value+'" agora vale em '+nomeMov(onde.value)+'.','ok')}else avisa('"'+nome.value+'" guardada. Nenhum movimento mudou.','ok')}catch(e){avisa('Não adicionou: '+e.message,'erro')}this.disabled=false}})))}))}
+async function carregaAnim(caminho){try{caminho??=await escolhe('animacao');if(!caminho)return;const r=await espera('Lendo a animação no Blender…',api('/api/importa_anim',{caminho}));mostraClipes(r);avisa(r.clipes.length==1?'Animação carregada.':r.clipes.length+' animações no arquivo.','ok');if(P&&!Ed)$('clipes').querySelector('.linhaBt .bt').click()}catch(e){avisa('Não carregou: '+e.message,'erro')}}
+function mostraDados(){
+  $('nome').value=ficha.nome;$('titulo').value=ficha.titulo;$('grupo').value=ficha.grupo;$('escala').value=ficha.escala;
+  $('escalaTxt').textContent=(P.altura*ficha.escala).toFixed(2).replace('.',',')+' de altura (Seiya: 1,73)';
+  document.querySelectorAll('#tamanhos .bt').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t==ficha.tamanho));
+  $('retrato').hidden=!retrato;if(retrato)$('retrato').src='data:image/png;base64,'+retrato}
+function poseT(){
+  pedido++;const n=P.ossos.length,m=new Float32Array(n*12);for(let i=0;i<n;i++)m[i*12]=m[i*12+5]=m[i*12+10]=1;
+  anim={m,n:1,piso:P.chao};poeMatrizes(m,1);quadro=0;atual=null;efs=[];$('linha').max=0;$('efeitos').hidden=true;$('pose').textContent='Pose T';$('poseDe').textContent='';marca()}
+function marca(){document.querySelectorAll('.mov').forEach(d=>d.classList.toggle('atual',d.dataset.a===atual))}
+async function mostra(a){
+  ferramenta(null);atual=a;marca();const meu=++pedido,[l,x]=ficha.movimentos[a].split(':');
+  try{await poeAnim(l,x,meu,nomeMov(a),'Animação de '+quem(l)+' · '+(l=='EXT'?nomeMov(x,l):x));if(meu==pedido)await mostraEfeitos(a,meu)
+  }catch(e){if(meu==pedido)avisa('Não mostrou o movimento: '+e.message,'erro')}
+}
+async function toca(l,x,nome){if(!P||Ed){avisa('Abra um personagem para ver a animação nele.','erro');return}ferramenta(null);atual=null;marca();efs=[];$('efeitos').hidden=true;try{await poeAnim(l,x,++pedido,nome,'Animação de fora')}catch(e){avisa('Não mostrou: '+e.message,'erro')}}
+async function poeAnim(l,x,meu,nome,de){
+    const b=new Float32Array(await(await api(`/api/anim?id=${P.id}&l=${l}&a=${x}`)).arrayBuffer());if(meu!=pedido)return;
+    anim={m:b,n:b.length/12/P.ossos.length,piso:0};
+    const y=pontoOsso(P.iWaist,0)[1];if(y<.4)anim.piso=-.95;     // animação do ar: a origem é a cintura, não o chão
+    poeMatrizes(b,anim.n);quadro=0;$('linha').max=anim.n-1;$('pose').textContent=nome;$('poseDe').textContent=de;
+    if(!tocando)$('tocar').click();
+}
+async function mostraEfeitos(a,meu){
+  efs=[];$('efeitos').hidden=!especial(a);$('listaEf').replaceChildren();if(!especial(a))return;
+  const s=$('partDe'),de=ficha.particulas[a]||'';s.replaceChildren(new Option('As mesmas da animação escolhida',''));opcoes(s,'PART');if(de&&![...s.options].some(o=>o.value==de))s.append(new Option(resumo(a,de),de));s.value=de;
+  const[l,x]=(de||ficha.movimentos[a]).split(':'),r=await(await api(`/api/efeitos?l=${l}&a=${x}`)).json();if(meu!=pedido)return;
+  efs=r.map(e=>({...e,i:Math.max(0,P.ossos.indexOf(e.osso))||P.iWaist}));
+  $('listaEf').append(...(efs.length?efs.map(e=>E('li',{},E('button',{title:'Ir para o quadro '+e.quadro,onclick(){if(tocando)$('tocar').click();quadro=Math.min(e.quadro,anim.n-1);$('linha').value=quadro}},e.nome,E('small',{textContent:` ${e.tipo}, quadro ${e.quadro}, osso ${e.osso}`})))):[E('li',{className:'fraco',textContent:'Este golpe não solta partícula própria.'})]))}
+function opcoes(s,tipo){                                   // todas as animações de um tipo, agrupadas por lutador
+  const g={};for(const x of TIPO[tipo])(g[x.l]??=[]).push(x);
+  for(const l of Object.keys(g).sort((a,b)=>quem(a).localeCompare(quem(b),'pt'))){const o=E('optgroup',{label:quem(l)});o.append(...g[l].map(x=>new Option(nomeMov(x.a,l)+' · '+quem(l),l+':'+x.a)));s.append(o)}}
+function poeMinhas(s){if(!minhas.length)return;const o=E('optgroup',{label:'Minhas animações'});o.append(...minhas.map(x=>new Option(nomeMov(x.a,'EXT'),'EXT:'+x.a)));s.append(o)}
+function resumo(a,v){const[l,x]=v.split(':');if(l=='EXT')return nomeMov(x,l);return(chave(l,x)==chave(P.base,a)?'':nomeMov(x,l)+' · ')+quem(l)}
+function enche(s,a,tudo){
+  const v=ficha.movimentos[a];s.replaceChildren();poeMinhas(s);
+  if(tudo||especial(a)){if(especial(a)){opcoes(s,'SPA');opcoes(s,'EXA')}else opcoes(s,a.slice(0,3))}
+  else{s.append(...(MESMO[chave(P.base,a)]||[]).map(x=>new Option(quem(x.l),x.l+':'+x.a)).sort((p,q)=>p.text.localeCompare(q.text,'pt')));s.append(new Option('Ver todos deste tipo…','+'))}
+  if(![...s.options].some(o=>o.value==v)){s.prepend(new Option(resumo(a,v),v))}
+  s.value=v}
+function montaMovs(){
+  const c=$('movs');c.replaceChildren();$('conta').textContent='('+P.movimentos.length+')';
+  for(const g in GRUPOS){const as=P.movimentos.filter(a=>a.startsWith(g));if(!as.length)continue;const d=E('div',{className:'grupo'},E('h3',{textContent:GRUPOS[g]}));
+    for(const a of as){
+      const s=E('select');s.setAttribute('aria-label',nomeMov(a));s.append(new Option(resumo(a,ficha.movimentos[a]),ficha.movimentos[a]));
+      let cheio=false;const prepara=()=>{if(!cheio){cheio=true;enche(s,a)}};s.onpointerdown=s.onfocus=prepara;      // a lista só enche quando é usada
+      s.onchange=()=>{if(s.value=='+'){enche(s,a,true);avisa('Lista completa carregada. Abra de novo para escolher.');return}ficha.movimentos[a]=s.value;mudou=true;marcaTroca();atualizaMinhas();mostra(a)};
+      const orig=P.base+':'+a,troca=E('span'),marcaTroca=()=>{const v=ficha.movimentos[a];troca.replaceChildren(...(v==orig?[]:[E('small',{className:v.startsWith('EXT:')?'minha':'',textContent:v.startsWith('EXT:')?'Vale a sua animação':'Trocado'}),E('button',{className:'volta',textContent:'Voltar para '+quem(P.base),onclick(){usaEm(a,orig)}})]))};marcaTroca();
+      const r=E('div',{className:'mov'},E('div',{},nomeMov(a),E('small',{textContent:a}),troca),s,E('button',{className:'bt',textContent:'▶',title:'Ver '+nomeMov(a),onclick:()=>mostra(a)}));r.dataset.a=a;d.append(r)}
+    c.append(d)}}
+
+/* ---------- comandos ---------- */
+function aba(n){document.querySelectorAll('.abas button').forEach(b=>{const s=b.dataset.aba==n;b.setAttribute('aria-selected',s);$(b.dataset.aba).hidden=!s});falta();if(n!='cores'){if(pegando)$('pegar').click();ferramenta(null);mudaVista(false)}}
+function ferramenta(f){ferr=f;cv.classList.toggle('pinta',!!f);$('pincel').hidden=$('par').hidden=true;document.querySelectorAll('[data-f]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f==f));if(f){if(pegando)$('pegar').click();if(anim.n>1||atual)poseT()}}
+function mudaVista(v){vista=v;$('abreMalha').setAttribute('aria-pressed',v);$('divisa').hidden=!v||!!Ed}
+function falta(){$('falta').hidden=!Ed||!$('esqueleto').hidden}
+function paineis(){const p=!!P&&!Ed;$('divisa').hidden=!vista||!p;$('esqVazio').hidden=!!P||!!Ed;$('esqAbre').hidden=!p;$('esqEdita').hidden=!Ed;$('corVazio').hidden=p||!!Ed;$('faltaMov').hidden=!Ed;$('movs').hidden=!!Ed;if(!P)$('conta').textContent='';falta();$('corTem').hidden=!p;$('dados').disabled=$('salvar').disabled=!p;$('movs').inert=!p}
+document.querySelector('.abas').onclick=e=>{if(e.target.dataset.aba)aba(e.target.dataset.aba)};
+$('carregar').onclick=$('carregar2').onclick=()=>carregaModelo();$('carregarAnim').onclick=()=>carregaAnim();
+$('editar').onclick=async()=>{try{avisa('Abrindo o modelo original…');await abreEd(await(await api('/api/fonte',{id:P.id})).json())}catch(e){avisa('Não abriu o esqueleto: '+e.message,'erro')}};
+$('ponto').onchange=e=>Ed.escolhe(e.target.value);['jx','jy','jz'].forEach((i,k)=>$(i).onchange=e=>{const v=+e.target.value;if(e.target.value===''||!Number.isFinite(v))return Ed.numeros();Ed.guarda();Ed.J[Ed.sel][k]=v;Ed.pega()});
+for(const i of['eTam','eLar','eSob']){$(i).oninput=todoEsqueleto;$(i).onchange=()=>Ed.pega()}
+document.querySelectorAll('[data-vista]').forEach(b=>b.onclick=()=>{cam.a=+b.dataset.vista;cam.b=0});
+$('voltaPonto').onclick=()=>{const h=Ed.hist.pop();if(h){Ed.J=JSON.parse(h);Ed.zera();Ed.asa()}};
+$('asaOn').onchange=e=>{Ed.guarda();const com=!!e.target.value;if(com)Object.assign(Ed.J,structuredClone(Ed.f.asa));else for(const k in Ed.f.asa)delete Ed.J[k];Ed.asa();if(com){Ed.escolhe('asa_topo');avisa(Ed.f.achou?'Pontos da asa criados. Arraste cada um para a dobra certa e aplique.':'Não reconheci asas neste modelo. Ponha os quatro pontos sobre a asa antes de aplicar.')}};
+$('auto').onclick=async()=>{const j=await(await api('/api/fonte_auto?f='+Ed.f.fonte)).json();Ed.guarda();const mais=Object.fromEntries(Object.keys(Ed.J).filter(parteDe).map(k=>[k,[...Ed.f.partes[k]]]));Ed.J={...j,...(Ed.J.asa_raiz?structuredClone(Ed.f.asa):{}),...mais};Ed.asa()};
+for(const[i,jeito]of[['giraLado','lado'],['giraTombo','tombo']])$(i).onclick=async()=>{try{const f=await(await api('/api/gira',{fonte:Ed.f.fonte,jeito})).json();fechaEd();await abreEd(f)}catch(e){avisa(e.message,'erro')}};
+document.querySelectorAll('[data-aplica]').forEach(b=>b.onclick=()=>$('aplicar').click());document.querySelectorAll('[data-olha]').forEach(b=>b.onclick=()=>olha(b.dataset.olha));$('altura').oninput=e=>{cam.y=+e.target.value};
+$('cancelar').onclick=()=>{fechaEd();paineis();if(P)poseT();else{$('vazio').hidden=false;$('pose').textContent=$('poseDe').textContent=''}avisa('Esqueleto sem mudança.')};
+$('aplicar').onclick=async()=>{const n=Ed.f.nome;try{const p=await espera('Prendendo o modelo ao esqueleto do jogo. Costuma levar menos de um minuto…',api('/api/converte',{fonte:Ed.f.fonte,juntas:Ed.J}));await poePersonagem(p,!!P);mudou=true;avisa('Esqueleto aplicado em '+n.replace(/_/g,' ')+'. Toque uma animação para conferir as dobras.','ok')}catch(e){avisa('Não aplicou: '+e.message,'erro')}};
+for(const[i,k]of GERAL)$(i).oninput=e=>{ficha.cores.geral[k]=+e.target.value;mudou=true};$('cTemp').oninput=e=>{ficha.cores.temp=+e.target.value;mudou=true};
+$('pegar').onclick=()=>{if(!pegando&&ficha.cores.trocas.length>=12){avisa('O limite é de 12 trocas por personagem.','erro');return}pegando=!pegando;cv.classList.toggle('pega',pegando);$('pegar').textContent=pegando?'Cancelar':'Pegar cor no personagem';if(pegando){ferramenta(null);poseT();avisa('Clique na parte do personagem que você quer mudar.')}};
+$('abreMalha').onclick=()=>{mudaVista(!vista);jan.z=1;jan.x=jan.y=.5};$('verLinhas').onclick=()=>{linhas=!linhas;$('verLinhas').setAttribute('aria-pressed',linhas);if(linhas&&!vista)mudaVista(true)};
+$('ferramentas').onclick=e=>{const f=e.target.dataset.f;if(f)ferramenta(ferr==f?null:f)};
+$('pDesfaz').onclick=()=>{const t=Pi.hist.pop();if(t){trocaCamada(t);mudou=true}else avisa('Não há mais traços para desfazer.')};
+$('pLimpa').onclick=()=>{antesDePintar();gl.bindFramebuffer(gl.FRAMEBUFFER,Pi.fb);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.bindFramebuffer(gl.FRAMEBUFFER,null);mudou=true};
+$('pBaixa').onclick=()=>{E('a',{href:'data:image/png;base64,'+assaTextura(),download:(ficha.nome||'malha')+'_malha_aberta.png'}).click()};
+$('pAbre').onclick=()=>$('pArq').click();$('pArq').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const i=await createImageBitmap(f,{resizeWidth:Pi.L,resizeHeight:Pi.A,resizeQuality:'high',premultiplyAlpha:'premultiply'});antesDePintar();poeCamada(i);ficha.pintado=true;mudou=true;avisa('Imagem colocada por cima da malha.','ok')}catch(x){avisa('Não abriu a imagem: '+x.message,'erro')}};
+$('original').onclick=()=>{verOriginal=!verOriginal;$('original').setAttribute('aria-pressed',verOriginal)};$('zeraCor').onclick=()=>{ficha.cores=COR0();mudou=true;mostraCores()};
+$('abrirModelo').onchange=e=>{const v=e.target.value;e.target.value='';if(v)abre({[v[0]=='+'?'importado':'modelo']:v.slice(1)})};
+$('abrirArquivo').onchange=e=>{const v=e.target.value;e.target.value='';if(v)abre({arquivo:v})};
+for(const k of['nome','titulo','grupo'])$(k).oninput=e=>{ficha[k]=e.target.value;mudou=true};
+$('escala').oninput=e=>{ficha.escala=+e.target.value;ficha.tamanho='';mudou=true;mostraDados()};
+$('tamanhos').onclick=e=>{const t=e.target.dataset.t;if(!t)return;ficha.tamanho=t;ficha.escala={pequeno:.9,medio:1,grande:Math.round(ini.gigante*100)/100}[t];mudou=true;mostraDados()};
+$('poseT').onclick=()=>P&&poseT();$('tocar').onclick=()=>{tocando=!tocando;$('tocar').textContent=tocando?'Pausar':'Tocar'};
+$('linha').oninput=e=>{if(tocando)$('tocar').click();quadro=+e.target.value};
+$('partDe').onchange=e=>{const v=e.target.value;if(v)ficha.particulas[atual]=v;else delete ficha.particulas[atual];mudou=true;mostraEfeitos(atual,pedido).catch(x=>avisa(x.message,'erro'))};
+$('foto').onclick=()=>{if(Ed)return;desenha(true);const n=Math.min(cv.width,cv.height),c=E('canvas',{width:512,height:512});c.getContext('2d').drawImage(cv,(cv.width-n)/2,(cv.height-n)/2,n,n,0,0,512,512);retrato=c.toDataURL('image/png').split(',')[1];mudou=true;mostraDados()};
+$('escolheImg').onclick=()=>$('arqImg').click();
+$('arqImg').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const r=new FileReader();r.onload=()=>{retrato=r.result.split(',')[1];mudou=true;mostraDados()};r.readAsDataURL(f)};
+$('salvar').onclick=async()=>{
+  if(!ficha.nome.trim()){avisa('Dê um nome ao personagem antes de salvar.','erro');$('nome').focus();return}
+  $('salvar').disabled=true;avisa(temCor()?'Salvando e gravando as cores novas…':'Salvando…');await new Promise(r=>setTimeout(r,30));
+  try{const r=await(await api('/api/salva',{id:P.id,ficha,retrato,textura:temCor()?assaTextura():null,pintura:ficha.pintado?camadaPng():null})).json();mudou=false;listas(r.salvos);avisa('Salvo em Criador-App\\personagens\\'+r.arquivo,'ok')}catch(e){avisa('Não salvou: '+e.message,'erro')}
+  $('salvar').disabled=false};
+addEventListener('beforeunload',e=>{if(mudou)e.preventDefault()});
+const bonito=m=>m.replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
+function poeModelos(){const g=(r,l,p)=>{const o=E('optgroup',{label:r});o.append(...l.map(m=>new Option(bonito(m),p+m)));return o};$('abrirModelo').replaceChildren(new Option('Modelos do criador…',''),...(ini.importados.length?[g('Carregados por você',ini.importados,'+')]:[]),g('Já convertidos',ini.modelos,'-'))}
+async function recarregaModelos(){ini.importados=(await(await api('/api/inicio')).json()).importados;poeModelos()}
+function listas(sv){$('abrirArquivo').replaceChildren(new Option(sv.length?'Abrir personagem salvo…':'Nenhum personagem salvo',''),...sv.map(x=>new Option(x.replace(/\.cosmo$/,''),x)));$('abrirArquivo').disabled=!sv.length}
+(async()=>{
+  try{
+    if(!gl)throw Error('este computador não liberou o WebGL 2');monta3d();ini=await(await api('/api/inicio')).json();
+    for(const x of ini.indice){(MESMO[chave(x.l,x.a)]??=[]).push(x);(TIPO[x.a.slice(0,3).replace('SP_','SPA')]??=[]).push(x)}
+    poeModelos();TIPO.PART=ini.particulas;$('carregar').disabled=$('carregar2').disabled=false;await atualizaMinhas(ini.minhas);$('abrirModelo').disabled=false;listas(ini.salvos);
+    avisa(ini.indice.length.toLocaleString('pt-BR')+' animações de '+Object.keys(ini.nomes).length+' lutadores.');requestAnimationFrame(laco);
+  }catch(e){avisa('Não iniciou: '+e.message,'erro')}
+})();
+</script>
+</body>
+</html>

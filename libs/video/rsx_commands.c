@@ -751,6 +751,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
 
     /* Color mask */
     if (method == NV4097_SET_COLOR_MASK) {
+        if ((data & 0xFFFFFFF0u) == 0x01C3EA00u) {         /* [75x40] pedido de imagem do port, nao e' mascara: ver port_vs_cena_desenha */
+            if (s_backend && s_backend->clear) s_backend->clear(s_backend->userdata, data, 0, 1.0f, 0);
+            return 0;
+        }
         state->color_mask = data;
         state->color_mask_dirty = 1;
         return 0;

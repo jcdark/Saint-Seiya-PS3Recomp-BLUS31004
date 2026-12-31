@@ -1,0 +1,1078 @@
+{
+"Port/ps3recomp-port/game/main.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1"
+],
+"Port/ps3recomp-port/game/stubs.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1"
+],
+"Port/ps3recomp-port/game/port_extension.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1"
+],
+"Port/ps3recomp-port/runtime/ppu/ppu_loader.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1"
+],
+"Port/ps3recomp-port/runtime/ppu/ppu_hle.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1"
+],
+"Port/ps3recomp-port/runtime/ppu/ppu_fs.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1"
+],
+"Port/ps3recomp-port/runtime/ppu/ppu_sysprx.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1"
+],
+"Port/ps3recomp-port/game/build_opt/ppu_hle_nids.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1"
+],
+"Port/lift/ppu_recomp_000.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_001.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_002.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_003.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_004.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_005.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_006.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_007.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_008.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_009.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_010.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_011.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_012.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_013.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_014.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_015.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_016.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_017.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_018.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_019.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_020.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_021.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_022.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_023.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_024.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_025.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_026.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_027.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_028.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_029.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_030.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_031.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_032.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_033.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_034.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_035.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_036.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_037.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_038.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_039.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_040.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_041.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_042.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_043.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_044.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_045.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_046.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_047.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_048.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_049.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_050.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_051.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_052.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_053.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_054.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_055.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_056.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_057.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_058.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_059.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_060.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_061.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_062.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_063.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_064.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_065.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_066.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_067.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_068.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_069.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_070.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_071.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_072.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_073.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_074.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_075.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_076.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_077.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_078.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_079.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_080.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_081.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_082.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/ppu_recomp_083.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 /w /bigobj /O1"
+],
+"Port/lift/spu/job_0112BB00_FBA0/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/job_0113B700_7200/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/job_01150000_3E60/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/job_01153E80_4600/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0000_at_0102B680/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0001_at_01034600/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0002_at_01046800/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0003_at_01071700/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0004_at_01098E00/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0005_at_010C2380/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0006_at_010E6900/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0007_at_010F6780/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_0008_at_0114F980/spu_recomp.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/ps3recomp-port/runtime/spu/spu_dispatch_mt.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/lift/spu/spu_workloads.c": [
+"-DSPU_USE_DISPATCH_MT",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fwrapv -msse4.1 -O2"
+],
+"Port/ps3recomp-port/libs/audio/cellAudio.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/audio/cellMic.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/audio/cellVoice.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellAdec.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellAdecAtrac3p.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellAdecCelp8.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellAtrac.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellDmux.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellGifDec.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellJpgDec.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellJpgEnc.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellPamf.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellPngDec.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellPngEnc.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellSail.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellVdec.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellVdecDivx.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/cellVpost.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/ffmpeg_runtime.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/codec/vdec_ffmpeg.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/filesystem/cellFs.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/filesystem/cellFsUtility.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/filesystem/edat.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/font/cellFont.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/font/cellFontFT.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/font/cellFreeType.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/font/cellL10n.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/hardware/cellCamera.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/hardware/cellGem.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/hardware/cellUsbd.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/input/cellKb.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/input/cellMouse.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/input/cellPad.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellAvconfExt.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellBGDL.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellGameExec.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellGameRecording.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellImeJp.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellKey2char.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellLicenseArea.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellMusicDecode.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellMusicDecode2.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellMusicExport.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellOskDialog.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellOvis.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellPhotoExport.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellPhotoImport.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellPrint.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellRemotePlay.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellScreenshot.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellSheap.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellSubdisplay.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellVideoExport.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/cellVideoUpload.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/osk_headless.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/misc/osk_native.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/cellHttp.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/cellHttpUtil.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/cellHttps.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/cellNet.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/cellNetCtl.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/cellRudp.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/cellSsl.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/cellSysutilAvc2.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/np_psnr.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/psnr/psnr.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNp.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpBasic.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpClans.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpCommerce.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpCommerce2.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpLookup.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpMatching2.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpScore.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpSignaling.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpSns.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpTrophy.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpTus.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sceNpUtil.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/network/sysNet.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/spurs/cellDaisy.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/spurs/cellFiber.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/spurs/cellSpurs.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/spurs/cellSpursJq.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/spurs/spurs_pm.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/spurs/spurs_taskset.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/sync/cellSync.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/sync/cellSync2.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/cellGame.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/cellMsgDialog.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/cellRtc.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/cellSaveData.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/cellSysmodule.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/cellSysutil.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/cellSysutilNpEula.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/cellUserInfo.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/sysPrxForUser.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/system/sys_interrupt.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/cellGcmSys.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/cellResc.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/cellVideoOut.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_commands.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_d3d12_backend.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_dispatch.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_draw_engine.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_fp_decompiler.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_live_draw.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_live_draw_config.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_null_backend.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_texture_layout.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_tiling.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_vertex_compact.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_vertex_fetch.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_vp_decompiler.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/sys_rsx.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/diag/yz_frontier_trace.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/libs/video/rsx_shader_msl.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/at3_bridge.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/atrac.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/atrac3.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/atrac3plus.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/atrac3plusdec.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/atrac3plusdsp.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/compat.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/fft.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/get_bits.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/third_party/at3_standalone/mem.cpp": [
+"",
+"/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1 -w"
+],
+"Port/ps3recomp-port/runtime/memory/vm_watch.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/milestone.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/platform/ps3_dev_flash.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/platform/ps3_stdio.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/platform/win32_compat.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/prx/prx_loader.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_channels.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_coherency.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_drain.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_interp.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_lifted_thread.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_lockstep.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_raw.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_tsp_weak.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_vm_pagemap.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spu_workload.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spurs_job.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spurs_policy.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/spu/spurs_policy_blob_weak.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/job_complete_weak.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/lv2_lock_line.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/lv2_register.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sdk_version_weak.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/spu_fallback.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/spu_lifted_fallback.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_cond.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_event.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_fs.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_memory.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_mutex.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_ppu_thread.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_rwlock.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_semaphore.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_timer.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+],
+"Port/ps3recomp-port/runtime/syscalls/sys_vm.c": [
+"",
+"/DWIN32 /D_WINDOWS /O2 /Ob2 /DNDEBUG /std:c17 -MD -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -ffp-contract=off -O2 -msse4.1"
+]
+}

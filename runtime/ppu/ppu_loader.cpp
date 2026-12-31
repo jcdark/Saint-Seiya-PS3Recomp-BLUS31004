@@ -2071,6 +2071,62 @@ static inline void ppu_null_read_report(uint32_t a, int width, void* ra)
     if (s_on < 0) { const char* e = getenv("PS3_NULL_READ"); s_on = (e && *e == '0') ? 0 : 1; }
     if (!s_on) return;
     static long s_n = 0;
+        /* 75x51: desenho com programa de vertice nulo: quem desenha (pilha) e com que nomes */
+        if (a == 0) { static int s_vp = 0, s_nra = 0; static uint32_t s_visto[12]; static struct { void* ra; int e; } s_ra[64];
+          int e = 0, k = 0;
+          while (k < s_nra && s_ra[k].ra != ra) k++;
+          if (k < s_nra) e = s_ra[k].e;
+          else if (s_nra < 64) { e = ppu_prof_resolve_host(ra) == 0x0029E0B8u; s_ra[s_nra].ra = ra; s_ra[s_nra++].e = e; }
+          auto fora = [](uint32_t x, uint32_t n) { return x < 0x10000u || IsBadReadPtr(vm_base + x, n) != 0; };
+          if (e && s_vp < 12 && g_active_ctx) {
+              const uint32_t sp = (uint32_t)g_active_ctx->gpr[1]; uint32_t soma = 0, p = sp;
+              auto le = [](uint32_t e) { uint32_t t; memcpy(&t, vm_base + e, 4); return __builtin_bswap32(t); };
+              for (int i = 0; i < 10 && !fora(p, 0x20); i++) { soma = soma * 31u + le(p + 0x14); const uint32_t q = le(p + 4); if (q <= p) break; p = q; }
+              uint32_t cmd = 0;                       /* comando 32 da lista de desenho: tipo, vertices, bytes por vertice */
+              for (uint32_t o = 0; o < 0x404 && !cmd && !fora(sp + o, 4); o += 4) {
+                  const uint32_t v = o ? le(sp + o - 4) : (uint32_t)g_active_ctx->gpr[26]; if ((v & 3) || fora(v, 0x40)) continue;   /* r26 = comando no executor 0x290C74 */
+                  const uint32_t w = le(v); if (w == 0x00200005u && le(v + 4) <= 10u && le(v + 8) - 1u < 20000u) cmd = v;
+              }
+              if (cmd) soma = (soma * 31u + le(cmd + 4)) * 31u + le(cmd + 12);
+              int ja = 0; for (int i = 0; i < s_vp; i++) ja |= s_visto[i] == soma;
+              if (!ja) {
+                  s_visto[s_vp++] = soma;
+                  fprintf(stderr, "[VPNULO] caso %d%c", s_vp, 10);
+                  ppu_dump_guest_stack(g_active_ctx, "vp-nulo");
+                  if (!cmd) fprintf(stderr, "[VPNULO]  comando nao achado%c", 10);
+                  if (cmd && !fora(cmd - 0x800, 0x900)) {
+                      for (uint32_t o = 0; o < 0x900; o += 32) {
+                          fprintf(stderr, "[VPNULO]  lista %08X%c:", cmd - 0x800 + o, o == 0x800 ? '*' : ' ');
+                          for (uint32_t j = 0; j < 32; j += 4) fprintf(stderr, " %08X", le(cmd - 0x800 + o + j));
+                          fprintf(stderr, "%c", 10);
+                      }
+                      int nl2 = 0;
+                      for (uint32_t o = 0; o < 0x180 && nl2 < 60; o += 4) {
+                          const uint32_t v = le(cmd - 0x180 + o); if ((v & 3) || fora(v, 0x80)) continue;
+                          for (uint32_t d = 0; d < 0x80 && nl2 < 60; d += 4) {
+                              for (int k2 = 0; k2 < 2; k2++) {          /* texto no objeto ou apontado por ele */
+                                  const uint32_t s = k2 ? le(v + d) : v + d; if (fora(s, 40)) continue;
+                                  const unsigned char* c = (const unsigned char*)(vm_base + s); int n = 0;
+                                  while (n < 32 && c[n] > 32 && c[n] < 127) n++;
+                                  if (n >= 5 && c[n] == 0) { fprintf(stderr, "[VPNULO]  lista-%03X obj %08X+%02X%c %.32s%c", 0x180 - o, v, d, k2 ? '*' : ' ', (const char*)c, 10); nl2++; }
+                              }
+                          }
+                      }
+                  }
+                  int nomes = 0;
+                  for (uint32_t o = 0; o < 0xC00 && nomes < 40 && !fora(sp + o, 4); o += 4) {
+                      const uint32_t v = le(sp + o);
+                      if (fora(v, 0x44)) continue;
+                      for (uint32_t d = 0; d <= 0x20 && nomes < 40; d += 4) {   /* o proprio ponteiro ou um campo do objeto */
+                          uint32_t s = d ? le(v + d - 4) : v;
+                          if (fora(s, 40)) continue;
+                          const unsigned char* c = (const unsigned char*)(vm_base + s); int n = 0;
+                          while (n < 32 && c[n] > 32 && c[n] < 127) n++;
+                          if (n >= 5 && c[n] == 0) { fprintf(stderr, "[VPNULO]  pilha+%03X obj %08X campo %X: %.32s%c", o, v, d ? d - 4 : 0xFFFu, (const char*)c, 10); nomes++; }
+                      }
+                  }
+              }
+          } }
     if (!PS3_LOG_FIRST(s_n, 16)) {
         /* DIA 59: cap global 16 esgotado -- cap por SITE (ra,a) p/ revelar o
          * site do LACO (func_003003F8, NULL+0/+4) que o global escondia (os 16
@@ -3004,6 +3060,7 @@ static float bgm_music_gain(int i)
     }
     return (((g_demo_mus >> i) & 1u) ? dg : g_bgm_gain * bgm_gain_now()) * menu_vol(0);   /* [75x13] volume da musica do menu */
 }
+extern "C" float ps3_musica_ganho(void) { return g_bgm_gain * bgm_gain_now() * menu_vol(0); }   /* [75x42] musica de arquivo: igual 'a do jogo */
 extern "C" uint32_t ps3_bgm_fix_word(uint32_t ea, uint32_t w)   /* dia 74o: visivel ao store inline */
 {
     int i;

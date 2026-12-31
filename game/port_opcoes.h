@@ -278,8 +278,9 @@ extern "C" int port_pacote_tem(const char* nome) { return s_formas.find(std::str
 /* 1 = o pacote tem os tres arquivos daquele traje naquele visual. Faltando um, o port fica no original. [75x30] p = Poseidon, so' o Versus pede */
 extern "C" int port_forma_tem(int visual, const char* cod, int traje) { return visual >= 1 && visual <= 3 && forma_arquivos(cod, traje, " bap"[visual]); }
 
-/* [75x31] Armaduras extras: formas.txt ao lado do patch_data.cpk, UTF-8, uma por linha: XXX;NN;letra;nome PT;nome ES. */
-struct Extra { char cod[4]; int traje; char letra; char16_t nome[2][32]; };
+/* [75x31] Armaduras extras: formas.txt ao lado do patch_data.cpk, UTF-8, uma por linha: XXX;NN;letra;nome PT;nome ES.
+ * [75x48] Sexto campo, opcional: codigo do personagem novo (TNM) que usa a forma; XXX deixa de mostra-la. */
+struct Extra { char cod[4]; int traje; char letra; char16_t nome[2][32]; char dono[4]; };
 static std::vector<Extra> s_extras;
 static bool extra_nome(const std::string& s, char16_t* o)   /* UTF-8, 1 a 31 letras do latim */
 {
@@ -296,6 +297,7 @@ static bool extra_nome(const std::string& s, char16_t* o)   /* UTF-8, 1 a 31 let
     o[n] = 0;
     return n > 0;
 }
+extern "C" int port_nome_latim(const char* s, char16_t* o) { return extra_nome(s, o); }      /* [75x66] */
 static void extras_ler(const char* dir)
 {
     char p[600], l[512];
@@ -303,16 +305,16 @@ static void extras_ler(const char* dir)
     snprintf(p, sizeof p, "%s/formas.txt", dir);
     FILE* f = s_formas.empty() ? NULL : fopen(p, "rb");
     for (int num = 1; f && fgets(l, sizeof l, f); num++) {
-        std::string t = l, c[5]; int k = 0; bool ok = true;
+        std::string t = l, c[6]; int k = 0; bool ok = true;
         if (num == 1 && !t.compare(0, 3, "\xEF\xBB\xBF")) t.erase(0, 3);
         if (t.find_first_not_of(" \t\r\n") == std::string::npos || t[0] == '#') continue;
-        for (char x : t) if (x == ';') { if (++k > 4) { ok = false; break; } } else if (x != '\r' && x != '\n') c[k] += x;
+        for (char x : t) if (x == ';') { if (++k > 5) { ok = false; break; } } else if (x != '\r' && x != '\n') c[k] += x;
         for (auto& s : c) { s.erase(0, s.find_first_not_of(" \t")); s.erase(s.find_last_not_of(" \t") + 1); }
         Extra e = {};
-        ok = ok && k >= 3 && c[0].size() == 3 && c[1].size() == 2 && isdigit((unsigned char)c[1][0]) && isdigit((unsigned char)c[1][1])
+        ok = ok && k >= 3 && (c[5].empty() || c[5].size() == 3) && c[0].size() == 3 && c[1].size() == 2 && isdigit((unsigned char)c[1][0]) && isdigit((unsigned char)c[1][1])
              && c[2].size() == 1 && c[2][0] >= 'c' && c[2][0] <= 'z' && c[2][0] != 'p' && extra_nome(c[3], e.nome[0]) && extra_nome(c[4].empty() ? c[3] : c[4], e.nome[1]);
         if (ok) {
-            memcpy(e.cod, c[0].c_str(), 4); e.traje = atoi(c[1].c_str()); e.letra = c[2][0];
+            memcpy(e.cod, c[0].c_str(), 4); memcpy(e.dono, c[5].c_str(), c[5].size()); e.traje = atoi(c[1].c_str()); e.letra = c[2][0];
             for (const auto& a : s_extras) if (!memcmp(a.cod, e.cod, 4) && a.traje == e.traje && a.letra == e.letra) ok = false;
             ok = ok && forma_arquivos(e.cod, e.traje, e.letra);
         }
@@ -324,6 +326,7 @@ static void extras_ler(const char* dir)
 extern "C" int port_extra_total(void) { return (int)s_extras.size(); }
 extern "C" int port_extra_tem(int i, const char* cod, int traje) { return i >= 0 && i < (int)s_extras.size() && !memcmp(s_extras[i].cod, cod, 3) && s_extras[i].traje == traje; }
 extern "C" char port_extra_letra(int i) { return s_extras[i].letra; }
+extern "C" const char* port_extra_dono(int i) { return s_extras[i].dono; }     /* [75x48] "" = do proprio personagem */
 extern "C" const char16_t* port_extra_nome(int i, int es) { return s_extras[i].nome[es != 0]; }
 extern "C" int port_visual_pacote(int i)
 {
@@ -375,13 +378,14 @@ extern "C" int port_ptbr_ligar(void) { return g_port_pac[0] != 0; }
 /* [75x14] Desenho dos botoes: 0 = PS3, 1 = Xbox. Para um controle novo, acrescente o nome aqui e o item no menu.
  * Chamada uma vez no boot, antes de o jogo abrir arquivos. */
 extern "C" char g_port_botoes[512];
+extern "C" const char* port_arte(const char* p);   /* [75x64] ppu_recomp_001.cpp */
 static void port_botoes_ligar(void)
 {
 #ifdef _WIN32
     static const char* const NOME[] = { "", "xbox" };
     const UINT i = GetPrivateProfileIntA("port", "botoes", 1, PORT_INI);
     if (i && i < sizeof NOME / sizeof NOME[0])
-        snprintf(g_port_botoes, sizeof g_port_botoes, "../../../../arte/botoes/%s.pac", NOME[i]);
+        snprintf(g_port_botoes, sizeof g_port_botoes, port_arte("../../../../arte/botoes/%s.pac"), NOME[i]);
 #endif
 }
 
@@ -408,6 +412,23 @@ extern "C" void port_pvp_salvar(const int* v)
         if (!WritePrivateProfileStringA("port", PVP_K[i], s, PORT_INI)) ok = FALSE;
     }
     fprintf(stderr, "[OPCOES] pvp tempo %d rounds %d player2 %d dificuldade %d%s\n", PVP_V[0][v[0]], PVP_V[1][v[1]], PVP_V[2][v[2]], PVP_V[3][v[3]], ok ? "" : " (NAO GRAVADO)");
+#endif
+}
+
+/* [2.5D] Batalha do Versus: 0 = 3D (padrao), 1 = 2.5D. Lida no comeco de cada round; nao precisa reiniciar. */
+extern "C" int port_25d_ler(void)
+{
+#ifdef _WIN32
+    return GetPrivateProfileIntA("port", "versus_25d", 0, PORT_INI) == 1;
+#else
+    return 0;
+#endif
+}
+extern "C" void port_25d_salvar(int v)
+{
+#ifdef _WIN32
+    const BOOL ok = WritePrivateProfileStringA("port", "versus_25d", v ? "1" : "0", PORT_INI);
+    fprintf(stderr, "[OPCOES] batalha do Versus %s%s\n", v ? "2.5D" : "3D", ok ? "" : " (NAO GRAVADO)");
 #endif
 }
 

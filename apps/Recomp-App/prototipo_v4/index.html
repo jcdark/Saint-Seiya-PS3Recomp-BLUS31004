@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protótipo v4: Sanctuary Battle Recomp</title>
+<style>
+:root{
+  --fundo:#0b0d1f; --janela:#12152e; --painel:#191d3d; --campo:#0e1128; --linha:#2c3264; --linha-forte:#454d8f;
+  --texto:#eceefb; --fraco:#a6acd6; --ouro:#f2c230; --ouro-escuro:#1d1702; --azul:#5aa9f0; --ok:#5fd39a; --erro:#ff8585; --aviso:#ffc766;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#05060f;color:var(--texto);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;padding:16px}
+button,input{font:inherit;color:inherit}
+h2{font-size:15px;font-weight:600;margin:0}
+p{margin:0}
+:focus-visible{outline:2px solid var(--ouro);outline-offset:2px}
+[hidden]{display:none!important}
+
+.simula{max-width:1240px;margin:0 auto 12px;padding:8px 12px;border:1px dashed #596;border-radius:6px;color:#b9d9c6;font-size:13px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
+.simula label{display:inline-flex;gap:5px;align-items:center}
+.simula button{background:none;border:1px solid #596;border-radius:4px;padding:3px 10px;cursor:pointer}
+
+.janela{max-width:1240px;margin:0 auto;background:var(--janela);border:1px solid var(--linha);border-radius:8px;overflow:hidden}
+.barra{display:flex;align-items:center;height:32px;padding-left:12px;font-size:12px;color:var(--fraco);background:var(--fundo)}
+.barra span:first-child{flex:1}
+.barra i{width:44px;text-align:center;font-style:normal}
+
+.banner{position:relative;height:190px;background:#0a0c2c url(img/universo.jpg) 0 38%/cover;display:flex;justify-content:flex-end;align-items:center;padding-right:28px}
+.banner img{height:166px;display:block}
+.banner.neutro{background:radial-gradient(ellipse 34% 60% at 34% 60%,#7d5bd0 0,#3a3da0 38%,transparent 72%),#0c0f36}
+.banner .semlogo{text-align:right;font-size:26px;font-weight:600;line-height:1.2}
+.banner .semlogo small{display:block;font-size:14px;font-weight:400;color:#d5d8f5}
+
+.corpo{display:grid;grid-template-columns:minmax(0,500px) minmax(0,1fr);gap:0}
+.col{padding:16px 20px}
+.col+.col{border-left:1px solid var(--linha)}
+
+.jogo{padding:12px 0;border-bottom:1px solid var(--linha)}
+.jogo:last-of-type{border-bottom:0}
+.jogo .topo{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.jogo b{font-weight:600}
+.papel{font-size:12px;color:var(--fraco);white-space:nowrap}
+.papel.obr{color:var(--ouro)}
+.versao{font-size:12.5px;color:var(--fraco)}
+.linha{display:flex;gap:8px;align-items:center;margin-top:8px}
+.radios{display:flex;gap:12px;flex:none}
+.radios label,.marca{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+input[type=radio],input[type=checkbox]{accent-color:var(--ouro);width:16px;height:16px;margin:0;flex:none}
+.campo{flex:1;min-width:0;height:32px;background:var(--campo);border:1px solid var(--linha-forte);border-radius:4px;padding:0 10px}
+.campo::placeholder{color:#8289ba}
+.campo:disabled{opacity:.5}
+.bt{height:32px;padding:0 14px;background:#262c59;border:1px solid var(--linha-forte);border-radius:4px;cursor:pointer;white-space:nowrap}
+.bt:hover:not(:disabled){background:#313871}
+.bt:disabled{opacity:.45;cursor:not-allowed}
+.estado{margin-top:6px;font-size:13px;min-height:19px}
+.ok{color:var(--ok)} .erro{color:var(--erro)} .aviso{color:var(--aviso)} .fraco{color:var(--fraco)}
+
+
+.abas{display:flex;gap:4px;border-bottom:1px solid var(--linha);margin:10px 0 0}
+.abas button{background:none;border:0;border-bottom:3px solid transparent;padding:8px 12px;cursor:pointer;color:var(--fraco)}
+.abas button[aria-selected=true]{color:var(--texto);border-color:var(--ouro);font-weight:600}
+.todos{display:flex;justify-content:space-between;align-items:center;padding:10px 0;gap:12px}
+.lista{height:392px;overflow:auto;padding-right:6px;scrollbar-color:var(--linha-forte) transparent}
+.grupo{margin-bottom:16px}
+.grupo header{display:flex;justify-content:space-between;align-items:center;gap:10px;position:sticky;top:0;background:var(--janela);padding:4px 0 6px}
+.grupo h3{margin:0;font-size:13px;font-weight:600;color:var(--azul)}
+.grupo.nosso h3{color:var(--ouro)}
+.link{background:none;border:0;color:var(--fraco);text-decoration:underline;cursor:pointer;font-size:13px;padding:2px 4px}
+.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(198px,1fr));gap:2px 10px}
+.grade .marca{padding:5px 6px;border-radius:4px;align-items:flex-start}
+.grade .marca:hover{background:var(--painel)}
+.grade .marca small{display:block;color:var(--fraco);font-size:12px}
+.grade .marca.off{opacity:.5;cursor:not-allowed}
+.vazio{padding:40px 20px;text-align:center;color:var(--fraco)}
+.dub{margin-top:10px;padding:10px 12px;border-radius:4px;background:#1f2350;font-size:13px}
+.dub.sim{background:#3a2f0c;color:#ffe6a3}
+
+.saida{border-top:1px solid var(--linha);background:var(--painel);padding:16px 20px;display:grid;grid-template-columns:1fr 1fr;gap:8px 40px}
+.alvo label.t{display:block;font-size:13px;margin-bottom:5px}
+.alvo .opc{min-height:42px;margin-top:10px;font-size:13px}
+.alvo .opc small{display:block;color:var(--fraco)}
+.grande{width:100%;height:46px;margin-top:8px;border:0;border-radius:5px;font-size:16px;font-weight:600;cursor:pointer;background:var(--ouro);color:var(--ouro-escuro)}
+.grande:hover:not(:disabled){background:#ffd658}
+.grande:disabled{background:#2a2f5c;color:#a0a6d0;cursor:not-allowed}
+.porque{font-size:13px;min-height:20px;margin-top:6px}
+
+.anda{grid-column:1/-1;margin-top:6px;border-top:1px solid var(--linha);padding-top:14px}
+.anda .topo{display:flex;justify-content:space-between;gap:12px;align-items:center}
+progress{appearance:none;width:100%;height:10px;border:0;border-radius:5px;overflow:hidden;background:var(--campo);margin:8px 0;display:block}
+progress::-webkit-progress-bar{background:var(--campo)}
+progress::-webkit-progress-value{background:var(--ouro)}
+.anda ol{margin:6px 0 0;padding:0;list-style:none;columns:3;column-gap:28px;font-size:13px;color:var(--fraco)}
+.anda li{break-inside:avoid;padding:2px 0}
+.anda li.agora{color:var(--texto);font-weight:600}
+.anda li.feito{color:var(--ok)}
+
+@media(max-width:980px){
+  .corpo,.saida{grid-template-columns:minmax(0,1fr)}
+  .col+.col{border-left:0;border-top:1px solid var(--linha)}
+  .banner{height:140px}.banner img{height:122px}
+  .anda ol{columns:1}
+}
+@media(max-width:560px){
+  body{padding:6px}.linha{flex-wrap:wrap}.radios{width:100%}.jogo .topo{flex-direction:column;gap:0}
+  .banner{padding-right:12px}.banner img{height:96px}
+}
+.credito{padding:10px 16px;font-size:12px;color:var(--fraco);background:var(--fundo);border-top:1px solid var(--linha)}.credito a{color:inherit}
+</style>
+</head>
+<body>
+
+<div class="simula" aria-label="Controles do protótipo">
+  <strong>Só no protótipo:</strong>
+  <span>o próximo "Procurar" encontra</span>
+  <label><input type="radio" name="sim" value="ok" checked> o jogo certo</label>
+  <label><input type="radio" name="sim" value="cripto"> ISO criptografada</label>
+  <label><input type="radio" name="sim" value="errada"> outra versão</label>
+  <label><input type="checkbox" id="simBanner"> banner antes de ler o disco</label>
+  <button id="simTudo">Preencher tudo</button>
+  <button id="simZera">Recomeçar</button>
+</div>
+
+<main class="janela">
+  <div class="barra"><span>Sanctuary Battle Recomp</span><i>&#8211;</i><i>&#9633;</i><i>&#10005;</i></div>
+  <div class="banner" id="banner"><img src="img/logo.png" alt="Os Cavaleiros do Zodíaco: Batalha do Santuário"><div class="semlogo" hidden>Sanctuary Battle Recomp<small>Indique o seu jogo para começar</small></div></div>
+
+  <div class="corpo">
+    <section class="col" aria-labelledby="hJogos">
+      <h2 id="hJogos">Seus jogos</h2>
+      <div id="jogos"></div>
+    </section>
+
+    <section class="col" aria-labelledby="hCont">
+      <h2 id="hCont">O que importar</h2>
+      <div class="abas" role="tablist" id="abas"></div>
+      <div class="todos">
+        <label class="marca"><input type="checkbox" id="todos"> <b>Selecionar todos</b></label>
+        <span class="fraco" id="conta" aria-live="polite"></span>
+      </div>
+      <div class="lista" id="lista" role="tabpanel" tabindex="0" aria-label="Itens para importar"></div>
+      <div class="dub" id="dub"></div>
+    </section>
+  </div>
+
+  <section class="saida" aria-label="Gerar o jogo">
+    <div class="alvo">
+      <label class="t" for="dirW">Pasta do jogo para Windows</label>
+      <div class="linha" style="margin:0"><input class="campo" id="dirW" placeholder="Escolha onde gerar"><button class="bt" data-dir="W">Escolher</button></div>
+      <div class="opc"><label class="marca"><input type="checkbox" id="shW" checked> Compilar os shaders agora</label><small>Evita travadas na primeira vez de cada cena. Não muda o tamanho do jogo.</small></div>
+      <button class="grande" id="goW">Recomp para Windows</button>
+      <p class="porque" id="pqW" aria-live="polite"></p>
+    </div>
+    <div class="alvo">
+      <label class="t" for="dirS">Pasta do jogo para Nintendo Switch</label>
+      <div class="linha" style="margin:0"><input class="campo" id="dirS" placeholder="Disponível depois do Windows"><button class="bt" data-dir="S">Escolher</button></div>
+      <div class="opc"><label class="marca"><input type="checkbox" checked disabled> Compilar os shaders agora</label><small>Obrigatório: o console não compila shaders.</small></div>
+      <button class="grande" id="goS">Recomp para Switch</button>
+      <p class="porque" id="pqS" aria-live="polite"></p>
+    </div>
+    <div class="anda" id="anda" hidden>
+      <div class="topo"><b id="andaT" aria-live="polite"></b><button class="bt" id="andaB">Cancelar</button></div>
+      <progress id="andaP" max="100" value="0" aria-label="Andamento"></progress>
+      <ol id="andaL"></ol>
+    </div>
+  </section>
+  <footer class="credito"><a href="https://github.com/jcdark" target="_blank" rel="noopener">@jcdark</a> · <a href="https://github.com/jcdark/Saint-Seiya-PS3Recomp-BLUS31004" target="_blank" rel="noopener">github.com/jcdark/Saint-Seiya-PS3Recomp-BLUS31004</a></footer>
+</main>
+
+<script>
+const JOGOS = {
+  bat: {nome:"Saint Seiya: Sanctuary Battle", pt:"Batalha do Santuário", id:"BLUS31004", obr:true},
+  alm: {nome:"Saint Seiya: Soldiers' Soul", pt:"Alma dos Soldados", id:"BLUS31559"},
+  bra: {nome:"Saint Seiya: Brave Soldiers", pt:"Bravos Soldados", id:"BLUS31357"}
+};
+const L = s => s.split("|");
+const DADOS = {
+  pers: [
+    ["app", L("Tenma de Pégaso|Shoko de Equuleus|Giste|Pégaso Negro|Dragão Negro|Cisne Negro|Andrômeda Negro|Fênix Negro|Águia Negra|Cobra Negra|Misty|Lagarto Negro|Cássius")],
+    ["alm", L("Alberich|Bado|Fenrir|Hagen|Hilda|Mime|Shido|Siegfried|Thor")],
+    ["bra", L("Aiacos|Atena|Bian|Hades|Hypnos|Ichi|Io|Isaak|Kasa|Krishna|Minos|Orfeu|Poseidon|Shion|Thanatos")]
+  ],
+  cen: [
+    ["alm", L("Estátua de Odin|Estátua de Odin 2|Estátua de Odin 3|Palácio de Valhala|Caverna de Calcário Ardente|Campos Nevados|Floresta de Cristal|Floresta de Cristal 2|Floresta de Cristal 3|Floresta de Cristal 4|Floresta de Cristal 5|Floresta de Cristal 6|Casa de Câncer (Paz)")],
+    ["bra", L("Coliseu da Fundação|Casa de Áries (Noite)|Casa de Virgem (Noite)|Jardim das Árvores Gêmeas|Pilar do Oceano Ártico|Pilar do Pacífico Norte|Pilar do Pacífico Sul|Pilar do Oceano Índico|Pilar do Oc. Antártico|Pilar do Atlântico Sul|Pilar do Atlântico Norte|Santuário de Poseidon|Pilar Principal|Vale da Ventania Negra|Quinta Prisão|Giudecca|Muro das Lamentações|Muro das Lamentações 2|Campos Elísios|Túmulo de Hades|Túmulo de Hades 2|Túmulo de Hades 3|Cenário MMB")]
+  ],
+  vis: [
+    ["app", L("Hyoga: Midgar|Seiya: Tekaihen|Siegfried: Sem Armadura")],
+    ["alm", L("Trajes originais refeitos#37|Seiya#9|Seiya de Sagitário#1|Shiryu#8|Hyoga#10|Shun#8|Ikki#8|Mu#3|Aldebaran#2|Saga#3|Máscara da Morte#3|Aiolia#3|Shaka#2|Dohko#1|Miro#2|Aiolos#2|Shura#4|Camus#4|Afrodite#3|Kanon#3|Marin#3|Shina#3")],
+    ["bra", L("Trajes originais refeitos#35")]
+  ]
+};
+const ABAS = {pers:"Personagens", cen:"Cenários", vis:"Visuais"};
+const $ = s => document.querySelector(s);
+let E, relogio;
+
+function zera(){
+  clearInterval(relogio);
+  E = {j:{}, aba:"pers", m:new Set(), dir:{W:"",S:""}, shW:true, roda:null, feito:null, feitoS:false};
+  for(const k in JOGOS) E.j[k] = {tipo:"iso", cam:"", st:""};
+  for(const a in DADOS) for(const [g,its] of DADOS[a]) if(g==="app") its.forEach(n => E.m.add(a+"/app/"+n));
+  E.m.delete("vis/app/Siegfried: Sem Armadura");
+  pinta();
+}
+const vale = k => E.j[k].st === "ok";
+const chave = (a,g,n) => a+"/"+g+"/"+n;
+const travado = (a,g,n) => n.startsWith("Siegfried:") ? !(vale("alm") && E.m.has("pers/alm/Siegfried")) : n==="Hyoga: Midgar" ? !vale("alm") : (n==="Misty"||n==="Lagarto Negro") && !vale("bra");
+const grupos = a => vale("bat") ? DADOS[a].filter(([g]) => g==="app" || vale(g)) : [];
+const itens = a => grupos(a).flatMap(([g,its]) => its.filter(n => !travado(a,g,n)).map(n => chave(a,g,n)));
+const escolhidos = a => itens(a).filter(c => E.m.has(c));
+const retrato = () => JSON.stringify([Object.keys(ABAS).map(escolhidos), Object.keys(JOGOS).map(k => vale(k) && E.j[k].cam)]);
+
+function pinta(){
+  const foco = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.f : null;
+  const preso = !!E.roda;
+  // jogos
+  $("#jogos").innerHTML = Object.entries(JOGOS).map(([k,j]) => {
+    const e = E.j[k];
+    const msg = {
+      "": `<span class="fraco">${j.obr ? "Necessário para continuar." : "Sem ele, o conteúdo deste jogo não aparece."}</span>`,
+      ok: `<span class="ok">Jogo reconhecido: ${j.id}, versão 01.00.</span>`,
+      cripto: `<span class="erro">Esta ISO está criptografada. Descriptografe a sua cópia e indique o arquivo de novo.</span>`,
+      errada: `<span class="erro">Este não é o ${j.id} 01.00. Use a versão americana indicada acima.</span>`
+    }[e.st];
+    return `<div class="jogo"><div class="topo"><b>${j.nome}</b><span class="papel ${j.obr?"obr":""}">${j.obr?"Obrigatório":"Opcional"}</span></div>
+    <div class="versao">${j.pt} · PlayStation 3 · EUA · ${j.id} · versão 01.00</div>
+    <div class="linha"><div class="radios" role="radiogroup" aria-label="Tipo de cópia de ${j.nome}">
+      <label><input type="radio" name="t_${k}" data-f="t_${k}_iso" data-tipo="${k}" value="iso" ${e.tipo==="iso"?"checked":""} ${preso?"disabled":""}>ISO</label>
+      <label><input type="radio" name="t_${k}" data-f="t_${k}_pasta" data-tipo="${k}" value="pasta" ${e.tipo==="pasta"?"checked":""} ${preso?"disabled":""}>Pasta</label></div>
+      <input class="campo" readonly aria-label="Local de ${j.nome}" placeholder="${e.tipo==="iso"?"Arquivo .iso":"Pasta que contém PS3_GAME"}" value="${e.cam}">
+      <button class="bt" data-f="p_${k}" data-procura="${k}" ${preso?"disabled":""}>Procurar</button></div>
+    <div class="estado" aria-live="polite">${msg}</div></div>`;
+  }).join("");
+  // abas
+  $("#abas").innerHTML = Object.entries(ABAS).map(([a,t]) => `<button role="tab" data-f="a_${a}" data-aba="${a}" aria-selected="${E.aba===a}">${t} (${escolhidos(a).length})</button>`).join("");
+  const a = E.aba, its = itens(a), n = escolhidos(a).length;
+  const T = $("#todos"); T.checked = its.length>0 && n===its.length; T.indeterminate = n>0 && n<its.length; T.disabled = !its.length || preso;
+  $("#conta").textContent = its.length ? `${n} de ${its.length} marcados` : "";
+  const nomeG = g => g==="app" ? "Já incluídos neste aplicativo" : JOGOS[g].nome;
+  const falta = ["alm","bra"].filter(k => !vale(k));
+  const rolagem = $("#lista").scrollTop;
+  $("#lista").innerHTML = !vale("bat")
+    ? `<p class="vazio">Indique o Saint Seiya: Sanctuary Battle para escolher o que importar.</p>`
+    : grupos(a).map(([g,l]) => `<div class="grupo ${g==="app"?"nosso":""}"><header><h3>${nomeG(g)}</h3><button class="link" data-f="g_${g}" data-grupo="${g}" ${preso?"disabled":""}>${l.filter(n=>!travado(a,g,n)).every(n=>E.m.has(chave(a,g,n))) ? "Desmarcar grupo" : "Marcar grupo"}</button></header><div class="grade">${l.map(x => {
+        const [nome,q] = x.split("#"), t = travado(a,g,x), c = chave(a,g,x);
+        const sub = t ? (x.startsWith("Siegfried:") ? "Precisa do Siegfried marcado" : `Precisa do ${JOGOS[x==="Hyoga: Midgar"?"alm":"bra"].nome.replace("Saint Seiya: ","")}`) : q ? (q==="1" ? "1 visual" : q+" visuais") : "";
+        return `<label class="marca ${t?"off":""}"><input type="checkbox" data-f="${c}" data-item="${c}" ${E.m.has(c)&&!t?"checked":""} ${t||preso?"disabled":""}><span>${nome}${sub?`<small>${sub}</small>`:""}</span></label>`;}).join("")}</div></div>`).join("")
+      + (falta.length ? `<p class="fraco">Indique também ${falta.map(k => JOGOS[k].nome).join(" ou ")} para ver o conteúdo ${falta.length>1?"deles":"dele"}.</p>` : "");
+  $("#lista").scrollTop = rolagem;
+  const d = $("#dub"); d.className = "dub" + (vale("bat")&&vale("alm") ? " sim" : "");
+  d.innerHTML = vale("bat")&&vale("alm")
+    ? "<b>A dublagem em português será importada.</b> Ela vem do Soldiers' Soul e não é opcional."
+    : "Sem o Soldiers' Soul não há dublagem em português. O jogo sai com as vozes em japonês, pronto para receber a dublagem depois.";
+  $("#banner").classList.toggle("neutro", $("#simBanner").checked && !vale("bat"));
+  $("#banner img").hidden = $("#simBanner").checked && !vale("bat"); $("#banner .semlogo").hidden = !$("#banner img").hidden;
+  // saída
+  const ruim = Object.keys(JOGOS).find(k => ["cripto","errada"].includes(E.j[k].st));
+  const mudou = E.feito && E.feito !== retrato();
+  const igual = E.dir.S && E.dir.S.toLowerCase() === E.dir.W.toLowerCase();
+  const pW = preso ? "" : ruim ? `Corrija o local do ${JOGOS[ruim].nome}.` : !vale("bat") ? "Falta indicar o Sanctuary Battle." : !E.dir.W ? "Falta escolher a pasta do Windows." : "";
+  const pS = preso ? "" : !E.feito ? "Gere primeiro a versão de Windows." : mudou ? "As escolhas mudaram. Gere o Windows de novo antes do Switch." : !E.dir.S ? "Falta escolher a pasta do Switch." : igual ? "Use uma pasta diferente da do Windows." : "";
+  $("#goW").disabled = preso || !!pW; $("#goS").disabled = preso || !!pS;
+  $("#pqW").innerHTML = E.feito && !mudou && !preso ? `<span class="ok">Pronto em ${E.dir.W}</span>` : `<span class="fraco">${pW}</span>`;
+  $("#pqS").innerHTML = E.feitoS && !mudou && !pS && !preso ? `<span class="ok">Pronto. Copie a pasta para o cartão do console.</span>` : `<span class="${igual&&E.feito?"erro":"fraco"}">${pS}</span>`;
+  $("#dirW").value = E.dir.W; $("#dirS").value = E.dir.S; $("#dirW").disabled = preso; $("#shW").disabled = preso;
+  document.querySelector("[data-dir=W]").disabled = preso;
+  const livreS = !!E.feito && !mudou && !preso; $("#dirS").disabled = !livreS; document.querySelector("[data-dir=S]").disabled = !livreS;
+  $("#dirS").placeholder = livreS ? "Escolha uma pasta diferente" : "Disponível depois do Windows";
+  // andamento
+  const r = E.roda; $("#anda").hidden = !r;
+  if(r){
+    $("#andaT").textContent = `${r.titulo}: ${r.passos[Math.min(r.i,r.passos.length-1)]}`;
+    $("#andaP").value = r.i/r.passos.length*100;
+    $("#andaL").innerHTML = r.passos.map((p,i) => `<li class="${i<r.i?"feito":i===r.i?"agora":""}">${i<r.i?"✓ ":""}${p}</li>`).join("");
+  }
+  if(foco){ const x = document.querySelector(`[data-f="${CSS.escape(foco)}"]`); if(x) x.focus({preventScroll:true}); }
+}
+
+function roda(alvo){
+  const n = a => escolhidos(a).length, q = (x,s,p) => `${x} ${x===1?s:p}`;
+  const passos = alvo==="W" ? [
+    "Conferir os jogos e o espaço em disco","Preparar as ferramentas","Abrir o programa do jogo","Converter o código do jogo","Aplicar as correções do port","Compilar para Windows",
+    n("pers") && `Importar ${q(n("pers"),"personagem","personagens")}`, n("cen") && `Importar ${q(n("cen"),"cenário","cenários")}`, n("vis") && `Importar ${q(n("vis"),"grupo de visuais","grupos de visuais")}`,
+    vale("alm") && "Importar a dublagem em português", $("#shW").checked && "Compilar os shaders","Montar a pasta do Windows","Conferir o resultado"].filter(Boolean)
+  : ["Conferir a versão de Windows","Preparar as ferramentas do Switch","Compilar para o Switch","Compilar os shaders do Switch","Montar a pasta do cartão","Conferir o resultado"];
+  E.roda = {alvo, titulo: alvo==="W"?"Windows":"Switch", passos, i:0}; pinta();
+  $("#anda").scrollIntoView({block:"nearest"});
+  relogio = setInterval(() => {
+    if(++E.roda.i >= passos.length){ clearInterval(relogio); E.roda = null; if(alvo==="W"){E.feito = retrato(); E.feitoS = false;} else E.feitoS = true; }
+    pinta();
+  }, 700);
+}
+function acha(k, st){
+  const e = E.j[k], j = JOGOS[k]; e.cam = e.tipo==="iso" ? `D:\\Jogos PS3\\${j.nome.replace(":"," -")}.iso` : `D:\\Jogos PS3\\${j.nome.replace(":"," -")} [${j.id}]`;
+  e.st = st==="cripto" && e.tipo==="pasta" ? "ok" : st;
+}
+
+document.addEventListener("click", ev => {
+  const b = ev.target.closest("button"); if(!b || b.disabled) return; const d = b.dataset;
+  if(d.procura) acha(d.procura, document.querySelector("[name=sim]:checked").value);
+  else if(d.aba){ E.aba = d.aba; $("#lista").scrollTop = 0; }
+  else if(d.grupo){ const l = DADOS[E.aba].find(([g]) => g===d.grupo)[1].filter(n => !travado(E.aba,d.grupo,n)).map(n => chave(E.aba,d.grupo,n)), tira = l.every(c => E.m.has(c)); l.forEach(c => tira ? E.m.delete(c) : E.m.add(c)); }
+  else if(d.dir) E.dir[d.dir] = d.dir==="W" ? "D:\\Sanctuary Battle Windows" : "D:\\Sanctuary Battle Switch";
+  else if(b.id==="goW") return roda("W");
+  else if(b.id==="goS") return roda("S");
+  else if(b.id==="andaB"){ clearInterval(relogio); E.roda = null; }
+  else if(b.id==="simZera"){ $("#simBanner").checked = false; document.querySelector("[name=sim][value=ok]").checked = true; return zera(); }
+  else if(b.id==="simTudo"){ if(E.roda) return; for(const k in JOGOS) acha(k,"ok"); for(let v=0;v<2;v++) for(const a in ABAS) itens(a).forEach(c => E.m.add(c)); E.dir.W = "D:\\Sanctuary Battle Windows"; }
+  pinta();
+});
+document.addEventListener("change", ev => {
+  const t = ev.target, d = t.dataset;
+  if(d.tipo){ E.j[d.tipo] = {tipo:t.value, cam:"", st:""}; }
+  else if(d.item) t.checked ? E.m.add(d.item) : E.m.delete(d.item);
+  else if(t.id==="todos") itens(E.aba).forEach(c => t.checked ? E.m.add(c) : E.m.delete(c));
+  else if(t.id==="dirW") { E.dir.W = t.value.trim(); E.feito = null; E.feitoS = false; }
+  else if(t.id==="dirS") { E.dir.S = t.value.trim(); E.feitoS = false; }
+  else if(t.id!=="simBanner") return;
+  pinta();
+});
+zera();
+</script>
+</body>
+</html>

@@ -545,6 +545,30 @@ static void audio_sine_feed_locked(void)
 }
 
 /* Mix one block from all active ports into s_mix_buffer (stereo float) */
+/* [75x42] Musica do cenario importado (arte/cenario/pronto_v2/musica_*.pcm): estereo 48 kHz, volta para laco. O jogo troca o ponteiro; so' esta thread anda nela.
+ * Mesmo ganho da musica do jogo (ps3_musica_ganho: base, duck das falas e volume do menu). */
+typedef struct { const short* p; u32 n, laco; } musica_pcm; /* = cen_pcm em port_cenario.h */
+extern float ps3_musica_ganho(void);
+static const musica_pcm* volatile s_mus_quer = 0;
+static volatile u32 s_mus_vez = 0, s_mus_sai = 0;           /* pedido novo; ms de saida, 0 = tocando */
+void ps3_musica_toca(const void* m) { s_mus_quer = (const musica_pcm*)m; s_mus_sai = 0; s_mus_vez++; }
+void ps3_musica_para(unsigned ms) { if (!s_mus_sai) s_mus_sai = ms ? ms : 1; }
+static void musica_mistura(float* o)
+{
+    static const musica_pcm* m = 0; static u32 vez = 0, pos = 0; static float g = 0.0f, v = 0.0f;
+    const u32 sai = s_mus_sai; float alvo;
+    if (vez != s_mus_vez) { vez = s_mus_vez; m = s_mus_quer; pos = 0; v = 1.0f; g = ps3_musica_ganho(); }
+    if (!m) return;
+    alvo = ps3_musica_ganho();
+    for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
+        g += (alvo - g) * 0.002f;                           /* sem degrau entre blocos */
+        if (sai && (v -= 1.0f / (48.0f * sai)) <= 0.0f) { m = 0; return; }
+        o[s * 2 + 0] += m->p[pos * 2 + 0] * (g * v / 32768.0f);
+        o[s * 2 + 1] += m->p[pos * 2 + 1] * (g * v / 32768.0f);
+        if (++pos >= m->n) pos = m->laco;
+    }
+}
+
 static void audio_mix_one_block(void)
 {
     memset(s_mix_buffer, 0, sizeof(s_mix_buffer));
@@ -686,6 +710,7 @@ static void audio_mix_one_block(void)
 
     mutex_unlock(&s_audio_mutex);
 
+    musica_mistura(s_mix_buffer);   /* [75x42] */
     double _x13_e = 0.0;   /* [75x13] energia antes do nivelador */
     for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) _x13_e += (double)s_mix_buffer[i] * s_mix_buffer[i];
     /* DIA 75g3 [AGC]: niveis iguais entre telas (prioridade do dono). Mede o

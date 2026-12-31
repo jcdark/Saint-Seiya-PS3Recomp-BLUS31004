@@ -459,13 +459,19 @@ static void fs_log_pos(int fd, int write, int64_t offset, uint64_t size, size_t 
 
 /* [75x15] Titulo "Liberar Conteudo" (1024x64, DXT5, 65536 bytes) por cima da faixa "INSTALAR DADOS" do MENU_TITLE.emb,
  * em PT e ES, so' na memoria. [75x17] i = 2: Player VS Player, 8 faixas abaixo. [75x16] ES usa titulo_liberar_tudo_ES e, sem ele, o do PT. shortcut: posicoes fixas do resource.cpk do BLUS31004; outra versao pede novas. */
+extern "C" const char* port_arte(const char* p);   /* [75x64] ppu_recomp_001.cpp */
+/* Codigo convertido sem os ganchos do port nao tem port_arte: vale o proprio caminho. */
+extern "C" const char* port_arte_padrao(const char* p) { return p; }
+#if defined(_MSC_VER)
+#pragma comment(linker, "/alternatename:port_arte=port_arte_padrao")
+#endif
 static const uint8_t* titulo_novo(int i)     /* 0 Liberar PT, 1 Liberar ES, 2 Player VS Player, [75x28] 3 Opcoes de Jogo PT, 4 ES */
 {
     static uint8_t d[5][65536];
     static const auto le = [](int i) {
         static const char* const NOME[5] = { "liberar_tudo", "liberar_tudo_ES", "player_vs_player", "opcoes_jogo", "opcoes_jogo_ES" };
-        char c[96];
-        snprintf(c, sizeof c, "../../../../arte/titulo_idioma/titulo_%s.dxt5", NOME[i]);
+        char c[600];
+        snprintf(c, sizeof c, port_arte("../../../../arte/titulo_idioma/titulo_%s.dxt5"), NOME[i]);
         FILE* a = fopen(c, "rb");
         if (!a) return false;
         const bool cheio = fread(d[i], 1, sizeof d[i], a) == sizeof d[i];
