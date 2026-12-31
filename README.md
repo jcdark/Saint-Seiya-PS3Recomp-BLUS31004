@@ -209,17 +209,16 @@ Run the commands in the **x64 Native Tools Command Prompt**, from the repository
 
    This creates an `.elf` file next to it. Rename it to `EBOOT.elf`.
 
-3. **List the functions and imports.**
+3. **List the imports.** The list of functions is already in `game\functions.json`.
 
    ```bat
-   python tools\find_functions.py ..\EBOOT.elf --seed-json game\functions_seed.json -o ..\functions.json
    python tools\gen_imports.py ..\EBOOT.elf -o ..\imports.json
    ```
 
-4. **Convert the game code to C++.** The result is a few gigabytes.
+4. **Convert the game code to C++.** It takes several minutes, the result is a few gigabytes, and the converter needs a lot of memory (12 GB in one test).
 
    ```bat
-   python tools\ppu_lifter.py ..\EBOOT.elf -o ..\lift --functions ..\functions.json --hle-stubs ..\imports.json --code-end 0x1181D88
+   python tools\ppu_lifter.py ..\EBOOT.elf -o ..\lift --functions game\functions.json --hle-stubs ..\imports.json --code-end 0x1181D88
    ```
 
 5. **Convert the sound and video programs.**
