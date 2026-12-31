@@ -179,7 +179,7 @@ Poseidon is the only added fighter with a complete, approved playtest. The other
 
 The last two contain, or are mixed with, pieces of the games, so they stay out. As a result, following the steps below gives you **the base game with this project's runtime**, without Versus mode or the extra fighters. The Character Creator and its installer need those missing packages too.
 
-I build the full version from my own discs, and that process has been tested from the discs to a working Windows game. Building from this repository alone has only been checked in part so far.
+I build the full version from my own discs, and that process has been tested from the discs to a working Windows game. The Windows steps below, using only this repository and a decrypted `EBOOT.elf`, compile to a finished `.exe` in about 30 minutes on my PC. That `.exe` has not been played yet.
 
 ## Build for Windows
 

@@ -179,7 +179,7 @@ O **Mestre Ares**, que aparece nesta página, é um exemplo feito no Criador de 
 
 Os dois últimos têm, ou estão misturados com, pedaços dos jogos, por isso ficam de fora. Assim, seguindo os passos abaixo você obtém **o jogo base com o runtime deste projeto**, sem o Modo Versus nem os lutadores extras. O Criador de Personagens e o instalador também precisam desses pacotes que faltam.
 
-Eu compilo a versão completa a partir dos meus discos, e esse processo foi testado dos discos até o jogo de Windows funcionando. Compilar só com este repositório foi conferido apenas em parte até agora.
+Eu compilo a versão completa a partir dos meus discos, e esse processo foi testado dos discos até o jogo de Windows funcionando. Os passos de Windows abaixo, usando só este repositório e um `EBOOT.elf` já aberto, geram o `.exe` em cerca de 30 minutos no meu PC. Esse `.exe` ainda não foi jogado.
 
 ## Compilar para Windows
 
