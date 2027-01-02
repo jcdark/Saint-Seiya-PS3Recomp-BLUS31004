@@ -6241,7 +6241,7 @@ static void composite_layers_present(u32 fi)
     static const u32 CAND40[3]    = { 0x01520000u, 0x00B20000u, 0x02F90000u };
         /* FIX dia 41b: o composto (01520000) carrega o 2D de menu/HUD queimado;
      * com minimo 100 draws o 2D sumia nas rodadas em que a cascata caia
-     * para camada crua (report visual do Julio no boot 197). */
+     * para camada crua (report visual do dono no boot 197). */
     static const u32 CAND_MIN40[3] = { 1u, 300u, 1u };
     int pick40 = -1;
     u32 pick_off40 = 0, pick_draws40 = 0;
@@ -9406,6 +9406,7 @@ static u32 upload_tris_vp_ix(const rsx_state* state, u32 first, u32 count, int c
         else rsx_fetch_attrib(state, i, 0, vtx[i].v);
     }
     const u32 np = state->vertex_attribs[0].size ? state->vertex_attribs[0].size : 4;
+    rsx_plano pl[16]; rsx_plano_prepara(state, en, nen, pl);
     for (u32 k = 0; k < count; k++) {
         const u32 kk = first + k;
         const u32 ix = sixteen ? (((u32)ip[kk * 2] << 8) | ip[kk * 2 + 1])
@@ -9421,7 +9422,7 @@ static u32 upload_tris_vp_ix(const rsx_state* state, u32 first, u32 count, int c
         if (s_ix_stamp[ix] != s_ix_gen) {
             s_ix_stamp[ix] = s_ix_gen;
             s_ix_slot[ix] = n;
-            for (int i = 0; i < nen; i++) rsx_fetch_attrib(state, en[i], ix, vtx[en[i]].v);
+            rsx_plano_le(state, pl, nen, ix, vtx[0].v);
             rsx_vtx_pos_dbg(state, vtx[0].v, np > 4 ? 4 : np);
             if (s_vs_on > 0) s_vs.conv++;
             memcpy(&vb[(u64)(s_ix_vbase + n) * 16], vtx, sizeof vtx);

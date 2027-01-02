@@ -252,7 +252,7 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
     const unsigned char bit = (unsigned char)(1u << (line & 7));
     if (!(s_coh_bitmap[line >> 3] & bit))
         s_coh_bitmap[line >> 3] |= bit;
-    { extern unsigned char nx_pag[1 << 20]; if (!(nx_pag[ea >> 12] & 2)) __atomic_fetch_or(&nx_pag[ea >> 12], 2, __ATOMIC_SEQ_CST); }   /* [Switch] nx_mem.h: escrita nesta pagina passa pelo caminho completo */
+    { extern unsigned char nx_pag[1 << 20]; if (!(nx_pag[ea >> 12] & 2)) { __atomic_fetch_or(&nx_pag[ea >> 12], 2, __ATOMIC_SEQ_CST); if (ea >= 0xD0000000u && ea < 0xE0000000u) { fprintf(stderr, "[nx_pag] pilha com linha reservada por SPU: %08X\n", ea); fflush(stderr); } } }   /* [Switch] nx_mem.h: escrita nesta pagina passa pelo caminho completo */
     if (!g_spu_coh_bits)
         g_spu_coh_bits = s_coh_bitmap;
 

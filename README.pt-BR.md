@@ -17,8 +17,9 @@ Port nativo, pessoal e em desenvolvimento do jogo de PS3 *Saint Seiya: Sanctuary
 - [O que dá para compilar com este repositório](#o-que-dá-para-compilar-com-este-repositório)
 - [Compilar para Windows](#compilar-para-windows)
 - [Compilar para Nintendo Switch](#compilar-para-nintendo-switch)
+- [Dois jogadores no Modo História](#dois-jogadores-no-modo-história)
 - [Criador de Personagens](#criador-de-personagens)
-- [Instalar um personagem novo](#instalar-um-personagem-novo)
+- [Pôr no jogo](#pôr-no-jogo)
 - [Jogar com ele no Modo Versus](#jogar-com-ele-no-modo-versus)
 - [O aplicativo de recompilação](#o-aplicativo-de-recompilação)
 - [Controles](#controles)
@@ -33,18 +34,20 @@ Port nativo, pessoal e em desenvolvimento do jogo de PS3 *Saint Seiya: Sanctuary
 | Situação | Jogável | Jogável, experimental |
 | Vídeo | Direct3D 12 | deko3d |
 | Resolução | 540p, 720p ou 1080p | 720p |
-| Quadros por segundo | 30 ou 60 | Meta de 30; cenas pesadas do Modo História ficam em 18 a 26 |
-| Lutadores mais novos (os dez recuperados do disco) | Sim | Ainda não |
-| Personagens feitos no Criador | Sim | Ainda não |
+| Quadros por segundo | 30 ou 60 | Meta de 30. A versão mais nova fez média de 29,96 no trecho mais pesado do Modo História, no emulador Eden; no console ainda não foi medida |
+| Dois jogadores no Modo História | Sim | Sim, visto só no emulador |
+| Lutadores mais novos (os dez recuperados do disco) | Sim | Na versão mais nova, sem teste |
+| Personagens feitos no Criador | Sim | Sem teste |
 
 **O que foi acrescentado ao jogo original**
 
 - **1080p e 60 quadros no Windows.** O 1080p é desenhado de verdade, não é imagem ampliada. A lógica do jogo roda a 30, então a opção de 60 desenha um quadro intermediário entre cada dois. No teste em 1080p, ficou em 60 nos menus e entre 52 e 59 nas lutas. Algumas cenas continuam em 30.
 - **Modo Versus**, que o jogo original não tem: contra a CPU ou um segundo jogador, com escolha de tempo, rounds, dificuldade e câmera 3D ou 2.5D.
+- **Dois jogadores no Modo História**, nas escadas e contra o chefe de cada casa. Veja [Dois jogadores no Modo História](#dois-jogadores-no-modo-história).
 - **Seleção de cenário** com 52 cenários: 16 do jogo e 36 trazidos do *Bravos Soldados* e do *Alma dos Soldados*.
 - **63 lutadores** na tela de seleção, contra 26 no original, e skins extras para a maioria dos originais.
 - **Modelos de três jogos.** A opção *Visual* troca o elenco original entre os modelos do *Batalha do Santuário*, do *Bravos Soldados* e do *Alma dos Soldados*.
-- **Criador de Personagens**: transforma um modelo 3D em um lutador jogável.
+- **Criador de Personagens**: transforma um modelo 3D em um lutador ou em uma skin nova, e edita os lutadores que já estão no seu jogo.
 - **Vozes em português do Brasil**, tanto as oficiais do *Alma dos Soldados* quanto falas dubladas para este projeto.
 - **Mais opções**: idioma de legendas e vozes, botões de PlayStation ou Xbox, liberar todo o conteúdo, visor de modelos, brilho, tamanho da janela e preparo dos shaders para evitar travadas.
 
@@ -113,7 +116,7 @@ Cada um também pode usar os modelos do *Bravos Soldados* e do *Alma dos Soldado
 | Seiya de Sagitário | 1 | 1 | **2** |
 | Seiya de Odin | 1 | 0 | **1** |
 
-Duas das skins acrescentadas foram feitas para este projeto: Seiya "Tekaihen" e Hyoga "Midgar". As outras vêm do *Alma dos Soldados*.
+Duas dessas skins foram feitas para este projeto: Seiya "Tekaihen" e Hyoga "Midgar". As outras vêm do *Alma dos Soldados*.
 
 ### Lutadores acrescentados
 
@@ -161,7 +164,7 @@ Todo lutador acrescentado funciona sobre um original, que fornece as regras e o 
 | Cobra Negra | Recuperado | Disco do *Batalha do Santuário* | Shina | 1 |  |
 | Misty | Recuperado | Disco do *Batalha do Santuário* | Mu | 1 | Usa os golpes do Poseidon; por isso precisa também do Brave Soldiers |
 | Lagarto Negro | Recuperado | Disco do *Batalha do Santuário* | Mu | 1 | Usa os golpes do Poseidon; por isso precisa também do Brave Soldiers |
-| Cássius | Recuperado | Disco do *Batalha do Santuário* | Aldebaran | 1 |  |
+| Cássius | Recuperado | Disco do *Batalha do Santuário* | Aldebaran | 2 | O segundo visual, "Pégaso", é um modelo 3D feito para o projeto |
 
 O Poseidon é o único acrescentado com teste completo de jogo aprovado. Os outros passam nas conferências automáticas, mas a maioria ainda precisa de um teste completo.
 
@@ -174,12 +177,16 @@ O **Mestre Ares**, que aparece nesta página, é um exemplo feito no Criador de 
 | Runtime do Windows (som, vídeo, arquivos, controles, 1080p, 60 quadros) | Sim |
 | Runtime e scripts de compilação do Switch | Sim |
 | Código do Criador de Personagens e do aplicativo de recompilação | Sim |
-| Mudanças no código convertido do jogo: Modo Versus, menus novos, lutadores extras | **Não** |
-| Pacotes de modelos, dublagem, cenários e artes | **Não** |
+| Modo Versus, dois jogadores no Modo História, menus e opções novos, seleção de cenário (16 cenários) | Sim, como uma lista de mudanças aplicada ao código que você converte |
+| Pacotes com lutadores extras, skins, cenários importados, dublagem e artes dos títulos | **Não** |
 
-Os dois últimos têm, ou estão misturados com, pedaços dos jogos, por isso ficam de fora. Assim, seguindo os passos abaixo você obtém **o jogo base com o runtime deste projeto**, sem o Modo Versus nem os lutadores extras. O Criador de Personagens e o instalador também precisam desses pacotes que faltam.
+Os passos abaixo geram **o jogo com o Modo Versus, dois jogadores no Modo História, as opções novas, 1080p e 60 quadros**, com os 26 lutadores originais e os 16 cenários do *Batalha do Santuário*. Algumas telas novas mostram os títulos do próprio jogo no lugar dos nossos.
 
-Eu compilo a versão completa a partir dos meus discos, e esse processo foi testado dos discos até o jogo de Windows funcionando. Os passos de Windows abaixo, usando só este repositório e um `EBOOT.elf` já aberto, geram o `.exe` em cerca de 30 minutos no meu PC. Esse `.exe` ainda não foi jogado.
+Os pacotes têm material dos jogos, por isso ficam de fora. Sem eles, os lutadores extras e as skins não aparecem, e o Criador de Personagens não funciona. A ideia é que o aplicativo de recompilação crie esses pacotes a partir dos seus próprios discos; essa parte ainda não foi publicada.
+
+A lista de mudanças, [`game/port_changes.json`](game/port_changes.json), só tem linhas deste projeto. Quando uma mudança reaproveita um trecho do código convertido, o arquivo guarda a posição dele, e não o texto.
+
+Segui os passos de Windows a partir de uma cópia limpa deste repositório e de um `EBOOT.elf` já aberto. O código convertido, com as mudanças aplicadas, é igual ao da versão que eu jogo, fora comentários. Esse novo `.exe` ainda não foi jogado.
 
 ## Compilar para Windows
 
@@ -221,14 +228,22 @@ Rode os comandos no **x64 Native Tools Command Prompt**, a partir da pasta do re
    python tools\ppu_lifter.py ..\EBOOT.elf -o ..\lift --functions game\functions.json --hle-stubs ..\imports.json --code-end 0x1181D88
    ```
 
-5. **Converta os programas de som e vídeo.**
+5. **Acrescente o Modo Versus e os menus novos** ao código convertido.
+
+   ```bat
+   python apps\Recomp-App\motor\correcoes_v2.py aplica ..\lift game\port_changes.json
+   ```
+
+   Ele confere cada mudança e para se o seu código convertido não for o esperado. Rode uma única vez em cada conversão.
+
+6. **Converta os programas de som e vídeo.**
 
    ```bat
    python apps\Recomp-App\motor\spu_do_zero_v3.py ..\EBOOT.elf . ..\spu_work
    xcopy /E /I ..\spu_work\spu ..\lift\spu
    ```
 
-6. **Compile.** A pilha de 256 MB definida em `LINK` é obrigatória; sem ela o jogo trava.
+7. **Compile.** A pilha de 256 MB definida em `LINK` é obrigatória; sem ela o jogo trava.
 
    ```bat
    set LINK=/STACK:0x10000000
@@ -236,16 +251,29 @@ Rode os comandos no **x64 Native Tools Command Prompt**, a partir da pasta do re
    ninja -C game\build_opt
    ```
 
-7. **Abra o jogo.** `PS3_VFS_ROOT` é a pasta que contém `PS3_GAME`.
+8. **Prepare a pasta do jogo.** Isto cria, a partir do seu disco, as imagens da seleção de cenário e os arquivos que o jogo espera depois da primeira instalação. Ele acrescenta uma pasta `game` ao lado de `PS3_GAME` e ocupa cerca de 4 GB quando não consegue criar um vínculo com o arquivo.
+
+   ```bat
+   python -m pip install numpy pillow
+   python apps\Recomp-App\motor\prepara_versus_v1.py C:\caminho\da\sua\copia ..\art
+   ```
+
+9. **Abra o jogo.** `PS3_VFS_ROOT` é a pasta que contém `PS3_GAME`.
 
    ```bat
    set PS3_VFS_ROOT=C:\caminho\da\sua\copia
+   set PS3_ARTE_DIR=%CD%\..\art
+   set PS3_AUDIO_SHUNT=1
    set PS3_BGM_FIX=1
    set PS3_NULL_WRITE=2
+   set PS3_GCM_FLIP_TAKE=0
+   set PS3_GCM_FLIP_WATCHDOG=300
+   set PS3_JOIN_TIMEOUT=3000
+   set PS3_VERBOSE=0
    game\build_opt\SaintSeiyaRecomp.exe ..\EBOOT.elf
    ```
 
-**Ligar 1080p e 60 quadros:** na versão completa, vá em **Opções → Opções de Tela**. Em um jogo compilado só com este repositório, esse menu não existe; feche o jogo e ponha `render=1080` e `quadros=60` abaixo de `[port]` no arquivo `port_opcoes.ini`, na pasta de onde você abre o jogo.
+**Ligar 1080p e 60 quadros:** vá em **Opções → Opções de Tela**.
 
 ## Compilar para Nintendo Switch
 
@@ -332,13 +360,41 @@ Esta versão precisa de um console que já rode homebrew, ou do emulador Eden. T
 
 6. Abra o menu de homebrew e inicie o jogo.
 
+## Dois jogadores no Modo História
+
+![O segundo jogador escolhe um lutador na Casa de Touro](docs/screenshots/story-p2-menu.jpg)
+
+Em cada casa, na escada e na luta contra o chefe, o aviso "Pressione START P2" pisca no canto superior direito. Não é preciso recomeçar a fase.
+
+1. Aperte **Start** no segundo controle.
+2. Escolha o lutador com as setas para cima e para baixo e confirme com ✕. ○ fecha o menu.
+3. O segundo lutador entra e fica até o fim da casa. Os dois jogadores não se ferem.
+
+Se um dos dois cair, ele levanta depois de 8 segundos com metade da vida, desde que o outro continue de pé.
+
+| Casa | Quem o segundo jogador pode ser |
+|---|---|
+| Áries, Touro, Gêmeos, Sagitário, Capricórnio | Seiya, Shiryu, Hyoga, Shun |
+| Câncer | Seiya, Shiryu |
+| Leão | Seiya, Cássius |
+| Virgem | Shun, Seiya, Shiryu, Ikki |
+| Libra | Seiya, Shun, Shiryu |
+| Escorpião | Seiya, Shiryu, Hyoga |
+| Aquário | Seiya, Hyoga, Shun |
+| Peixes | Seiya, Shun |
+| Salão do Mestre e a luta final | Seiya, Marin |
+
+![Dois jogadores contra o Camus](docs/screenshots/story-p2-fight.jpg)
+
+O Cássius precisa do pacote com os lutadores extras, que [não está neste repositório](#o-que-dá-para-compilar-com-este-repositório).
+
 ## Criador de Personagens
 
-![Criador de Personagens com o modelo do Mestre Ares](docs/screenshots/creator-main.jpg)
+![Criador de Personagens com a skin Pégaso do Cássius](docs/screenshots/creator-main-v3.jpg)
 
-O Criador de Personagens é um aplicativo para Windows que transforma um modelo 3D em um lutador.
+O Criador de Personagens é um aplicativo para Windows que transforma um modelo 3D em um lutador ou em uma skin, e edita os que já estão no seu jogo.
 
-**Para abrir**, você precisa de Python 3 com `numpy` e `Pillow`, e do [Blender](https://www.blender.org/) para importar modelos e animações. Ele também precisa da sua cópia do jogo e dos pacotes de modelos do projeto, que [não estão neste repositório](#o-que-dá-para-compilar-com-este-repositório). Com isso no lugar, abra `apps\Criador-App\Abrir.bat`.
+**Para abrir**, você precisa de Python 3 com `numpy` e `Pillow`, e do [Blender](https://www.blender.org/) para importar modelos e animações. Ele também precisa da sua cópia do jogo e dos pacotes de modelos do projeto, que [não estão neste repositório](#o-que-dá-para-compilar-com-este-repositório). Com isso no lugar, abra `apps\Criador-App\Abrir.bat`. Ele pede a pasta onde o jogo está instalado e lista todos os lutadores que encontrar nela.
 
 1. **Carregue um modelo.** Clique em **Carregar modelo 3D…** e escolha um arquivo FBX, GLB, GLTF ou OBJ, ou um ZIP do Meshy ou do Tripo.
 2. **Ajuste o esqueleto**, na aba **Esqueleto**. Arraste os pontos amarelos para os ombros, cotovelos, joelhos e outras juntas. Os dois lados se movem juntos.
@@ -350,7 +406,7 @@ O Criador de Personagens é um aplicativo para Windows que transforma um modelo 
 5. **Escolha os movimentos**, na lista à direita. Cada uma das 65 ações pode usar a animação de qualquer lutador. Aperte ▶ para ver. Nos especiais, você também escolhe as partículas. **[BS]** indica *Bravos Soldados* e **[AO]** indica *Alma dos Soldados*.
 6. **Importe animações**, na aba **Animações**: FBX, GLB, GLTF, BVH ou ZIP, com esqueleto humano (Meshy, Mixamo, Unreal ou 3ds Max). A animação importada só vale onde você a escolher.
 7. **Preencha a aba Dados:** nome, título, grupo, tamanho e imagem de capa.
-8. Clique em **Salvar personagem**. O lutador fica em um único arquivo `.cosmo`.
+8. Clique em **Salvar**. O lutador fica em um único arquivo `.cosmo`. Para usá-lo, veja [Pôr no jogo](#pôr-no-jogo).
 
 | Esqueleto com ossos de asa | Roupa e cabelo que balançam (rosa) |
 |---|---|
@@ -362,29 +418,33 @@ O Criador de Personagens é um aplicativo para Windows que transforma um modelo 
 
 ![Aba de importar animações](docs/screenshots/creator-animations.jpg)
 
-## Instalar um personagem novo
+## Pôr no jogo
 
-A instalação funciona na **versão completa de Windows**, 75x66 ou mais nova. Ainda não há botão para isso; é feita por comando.
+Funciona na **versão completa de Windows**, 75x68. Feche o jogo antes.
 
-> **Por enquanto, o instalador só leva modelo, esqueleto, cores, nome, título e imagem de capa.** Deixe os movimentos, as partículas e o tamanho no padrão. Se algum deles foi mudado, o instalador para e avisa. O lutador usa os golpes e a voz do lutador base, que é o Seiya nos modelos que você carrega.
+![Escolha entre trocar a aparência, só skin e personagem novo](docs/screenshots/creator-save.jpg)
 
-1. Feche o jogo.
-2. Faça um ensaio, que não muda nada:
+**Para dar uma skin a um lutador que você já tem**, abra a aba **No jogo**, clique no nome dele, depois em **Nova skin…**, e escolha o modelo 3D. Ajuste o esqueleto e as cores como mostrado acima.
 
-   ```bat
-   python apps\Criador-App\motor\instala_v1.py ensaio "MeuPersonagem.cosmo" "C:\caminho\do\jogo"
-   ```
+**Para editar o que já está no jogo**, abra o lutador na aba **No jogo** e clique em uma das aparências.
 
-3. Se ele terminar sem erro, instale:
+Quando terminar:
 
-   ```bat
-   python apps\Criador-App\motor\instala_v1.py grava "MeuPersonagem.cosmo" "C:\caminho\do\jogo"
-   ```
+1. Clique em **Pôr no jogo…** e escolha:
+   - **Trocar a aparência**: entra no lugar da que você abriu.
+   - **Só skin**: acrescenta uma aparência ao lutador que você escolher. No jogo, ela fica em **Mudar Forma**.
+   - **Personagem novo**: entra na lista do Versus. Há 4 vagas.
+2. Clique em **Conferir**. Ele confere tudo e não muda nada.
+3. Clique em **Gravar no jogo**. Leva cerca de um minuto.
 
-- Há **4 vagas** para personagens novos.
-- Instalar um personagem com o mesmo nome troca o antigo, na mesma vaga.
-- Cada instalação guarda antes uma cópia dos arquivos que muda em `antes_personagens_N`, dentro da pasta do jogo. Cada cópia ocupa cerca de 6 GB. Para desfazer, copie esses arquivos de volta.
-- Ainda não dá para desinstalar por comando, reordenar os personagens nem instalar no Switch.
+Na mesma aba dá para renomear ou tirar as skins acrescentadas e mudar o nome e o título dos lutadores acrescentados. **Desfazer a última gravação** volta um passo; só a última fica guardada, em `antes_criador`, dentro da pasta do jogo.
+
+**O que ainda não vai para o jogo**
+
+- Movimentos, partículas e tamanho. O lutador fica com os golpes e a voz do dono do esqueleto que ele usa.
+- Asas e partes que balançam só funcionam no esqueleto do Seiya, e ficam paradas em uma skin.
+- O nome e a foto de seleção dos 26 lutadores originais não podem ser mudados.
+- Não há instalador para o Switch.
 
 ## Jogar com ele no Modo Versus
 
@@ -425,7 +485,8 @@ Dois controles XInput funcionam. `F9` reinicia o jogo e `F11` alterna a tela che
 - Roupa, cabelo e as outras partes que balançam funcionam na prévia do Criador, mas ainda não foram conferidas em uma luta.
 - As asas atravessam o chão quando o personagem está caído.
 - A opção de 60 quadros acrescenta cerca de 16 ms de atraso.
-- No Switch, o menu pode mostrar uma mancha verde, e cenas pesadas do Modo História caem abaixo de 30 quadros.
+- Os golpes especiais agora alcançam até onde vai o efeito desenhado na tela. A mudança vale para todos os lutadores e ainda precisa de teste em luta.
+- No Switch, o menu pode mostrar uma mancha verde.
 
 ## Organização do repositório
 
@@ -433,7 +494,7 @@ Dois controles XInput funcionam. `F9` reinicia o jogo e `F11` alterna a tela che
 |---|---|
 | `game/`, `libs/`, `runtime/` | O port de Windows |
 | `tools/` | Conversores do código de PS3 para C++ |
-| `apps/Criador-App/` | Criador de Personagens e instalador |
+| `apps/Criador-App/` | Criador de Personagens |
 | `apps/Recomp-App/` | Motor de recompilação e tela de protótipo |
 | `apps/ferramentas/` | Conversores de modelos e animações usados pelos aplicativos |
 | `apps/Switch/` | Código e scripts de compilação do Switch |

@@ -114,7 +114,7 @@ s32 UTF8Len(const u8* utf8);
 s32 UTF16Len(const u16* utf16);
 
 /* SJIS (string) para UCS2; usada pelo BLUS31004 (nomes internos do CRIWARE) */
-s32 SJISstoUCS2s(const u8* sjis, u16** ucs2, s32 count);
+s32 SJISstoUCS2s(const u8* sjis, u32* sjis_len, u16* ucs2, u32* ucs2_len);
 
 #ifdef __cplusplus
 }

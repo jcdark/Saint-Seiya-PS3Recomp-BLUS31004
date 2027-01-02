@@ -179,7 +179,7 @@ class Motor:
         shutil.copytree(os.path.join(x, 'spu'), os.path.join(d, 'spu'))
 
     def corrigir(s):
-        s.roda([sys.executable, os.path.join(AQUI, 'correcoes_v1.py'), 'aplica', s.t('codigo'), os.path.join(DADOS, 'correcoes_75x65_v1.json')], 'corrigir.log')
+        s.roda([sys.executable, os.path.join(AQUI, 'correcoes_v2.py'), 'aplica', s.t('codigo'), os.path.join(s.rec, 'game', 'port_changes.json')], 'corrigir.log')
 
     def compilar(s):
         import re

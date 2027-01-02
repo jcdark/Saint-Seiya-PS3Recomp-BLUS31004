@@ -157,6 +157,8 @@ s32 cellFontRenderCharGlyphImage(CellFont* font, u32 code,
 s32 cellFontGetRenderCharGlyphMetrics(CellFont* font, u32 code,
                                        CellFontGlyphMetrics* metrics);
 
+s32 cellFontGetCharGlyphMetrics(CellFont* font, u32 code, CellFontGlyphMetrics* metrics);
+
 s32 cellFontGetRenderCharGlyphMetricsVertical(CellFont* font, u32 code,
                                                CellFontGlyphMetrics* metrics);
 

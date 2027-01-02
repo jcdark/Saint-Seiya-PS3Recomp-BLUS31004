@@ -1,0 +1,47 @@
+# Textos que aparecem em volta dos personagens novos. Um por linha:
+# COD;pasta em arte/;nome;nome em espanhol;titulo;titulo em espanhol;estilo (vazio = azul, ouro)
+# O nome serve para a selecao, para as duas barras de vida e para a tela de vitoria.
+PSD;poseidon;Poseidon;Poseidón;Imperador dos Mares;Emperador de los Mares;
+TNM;tenma;Tenma;Tenma;Pégaso;Pegaso;ouro
+HDS;personagens/HDS_hades;Hades;Hades;Imperador dos Mortos;Emperador de los Muertos;
+ATG;personagens/ATG_atena;Atena;Atenea;Deusa da Batalha;Diosa de la Batalla;
+ALB;personagens/ALB_alberich;Alberich;Alberich;Guerreiro Deus;Dios Guerrero;
+BAD;personagens/BAD_bado;Bado;Bud;Guerreiro Deus;Dios Guerrero;
+FNR;personagens/FNR_fenrir;Fenrir;Fenrir;Guerreiro Deus;Dios Guerrero;
+HGN;personagens/HGN_hagen;Hagen;Hagen;Guerreiro Deus;Dios Guerrero;
+HLD;personagens/HLD_hilda;Hilda;Hilda;Sacerdotisa de Asgard;Sacerdotisa de Asgard;
+MIM;personagens/MIM_mime;Mime;Mime;Guerreiro Deus;Dios Guerrero;
+SFD;personagens/SFD_siegfried;Siegfried;Siegfried;Guerreiro Deus;Dios Guerrero;
+SID;personagens/SID_shido;Shido;Syd;Guerreiro Deus;Dios Guerrero;
+TOR;personagens/TOR_thor;Thor;Thor;Guerreiro Deus;Dios Guerrero;
+AIA;personagens/AIA_aiacos;Aiacos;Aiacos;Juiz do Inferno;Juez del Infierno;
+AIZ;personagens/AIZ_isaak;Isaak;Isaak;General Marina;General de los Mares;
+BIA;personagens/BIA_bian;Bian;Baian;General Marina;General de los Mares;
+HDR;personagens/HDR_ichi;Ichi;Ichi;Cavaleiro de Bronze;Caballero de Bronce;
+KSA;personagens/KSA_kasa;Kasa;Kaza;General Marina;General de los Mares;
+KRS;personagens/KRS_krishna;Krishna;Krishna;General Marina;General de los Mares;
+HPN;personagens/HPN_hypnos;Hypnos;Hypnos;Deus do Sono;Dios del Sueño;
+TNT;personagens/TNT_thanatos;Thanatos;Thanatos;Deus da Morte;Dios de la Muerte;
+IIO;personagens/IIO_io;Io;Io;General Marina;General de los Mares;
+ORF;personagens/ORF_orfeu;Orfeu;Orfeo;Cavaleiro de Prata;Caballero de Plata;
+MNS;personagens/MNS_minos;Minos;Minos;Juiz do Inferno;Juez del Infierno;
+SON;personagens/SON_shion;Shion;Shion;Espectro de Hades;Espectro de Hades;
+GST;personagens 2/GST_giste;Geist;Geist;Cavaleiro Fantasma;Caballero Fantasma;
+SHO;personagens 2/SHOKO;Shoko;Shoko;Equuleus;Equuleus;
+BSE;personagens 3/BSE_pegaso_negro;Pégaso Negro;Pegaso Negro;Cavaleiro Negro;Caballero Negro;
+BSR;personagens 3/BSR_dragao_negro;Dragão Negro;Dragón Negro;Cavaleiro Negro;Caballero Negro;
+BHY;personagens 3/BHY_cisne_negro;Cisne Negro;Cisne Negro;Cavaleiro Negro;Caballero Negro;
+BSY;personagens 3/BSY_andromeda_negro;Andrômeda Negro;Andrómeda Negro;Cavaleiro Negro;Caballero Negro;
+BIK;personagens 3/BIK_fenix_negro;Fênix Negro;Fénix Negro;Cavaleiro Negro;Caballero Negro;
+BMR;personagens 3/BMR_aguia_negra;Águia Negra;Águila Negra;Amazona Negra;Amazona Negra;
+BSN;personagens 3/BSN_cobra_negra;Cobra Negra;Cobra Negra;Amazona Negra;Amazona Negra;
+MST;personagens 3/MST_misty;Misty;Misty;Lagarto;Lagarto;
+BMS;personagens 3/BMS_lagarto_negro;Lagarto Negro;Lagarto Negro;Cavaleiro Negro;Caballero Negro;
+CSO;personagens 3/CSO_cassius;Cássius;Cassios;Aprendiz;Aprendiz;
+JAB;personagens/JAB_jabu;Jabu;Jabu;Cavaleiro de Bronze;Caballero de Bronce;
+DOK;personagens 2/DOK_dohko;Dohko;Dohko;Libra;Libra;
+SRE;personagens/SRE_sorento;Sorento;Sorrento;General Marina;General de los Mares;
+KNN;personagens 2/KNN_kanon;Kanon;Kanon;Cavalo-Marinho;Caballo Marino;
+RDA;personagens 2/RDA_radamanthys;Radamanthys;Radamanthys;Wyvern;Wyvern;
+SIT;personagens 2/SIT_seiya_sagitario;Seiya;Seiya;Sagitário;Sagitario;
+ODN;personagens 2/ODN_seiya_odin;Seiya;Seiya;Odin;Odin;

@@ -17,8 +17,9 @@ A personal, in-development native port of the PS3 game *Saint Seiya: Sanctuary B
 - [What you can build from this repository](#what-you-can-build-from-this-repository)
 - [Build for Windows](#build-for-windows)
 - [Build for Nintendo Switch](#build-for-nintendo-switch)
+- [Two players in Story Mode](#two-players-in-story-mode)
 - [Character Creator](#character-creator)
-- [Install a new character](#install-a-new-character)
+- [Put it in the game](#put-it-in-the-game)
 - [Play with it in Versus mode](#play-with-it-in-versus-mode)
 - [The recompiler app](#the-recompiler-app)
 - [Controls](#controls)
@@ -33,18 +34,20 @@ A personal, in-development native port of the PS3 game *Saint Seiya: Sanctuary B
 | Status | Playable | Playable, experimental |
 | Video | Direct3D 12 | deko3d |
 | Resolution | 540p, 720p or 1080p | 720p |
-| Frame rate | 30 or 60 fps | 30 fps target; heavy Story Mode scenes run at about 18–26 fps |
-| Newest fighters (the ten restored from the disc) | Yes | Not yet |
-| Characters made in the Character Creator | Yes | Not yet |
+| Frame rate | 30 or 60 fps | 30 fps target. The newest build averaged 29.96 fps in the heaviest Story Mode stretch, in the Eden emulator; not measured on the console yet |
+| Two players in Story Mode | Yes | Yes, seen in the emulator only |
+| Newest fighters (the ten restored from the disc) | Yes | In the newest build, not tested |
+| Characters made in the Character Creator | Yes | Not tested |
 
 **Added to the original game**
 
 - **1080p and 60 fps on Windows.** 1080p is real rendering, not an enlarged picture. The game's logic runs at 30 fps, so the 60 fps option draws an in-between frame for each pair. In the test at 1080p it held 60 fps in the menus and 52–59 in fights. Some scenes stay at 30.
 - **Versus mode**, which the original game does not have: against the CPU or a second player, with a choice of time, rounds, difficulty, and 3D or 2.5D camera.
+- **Two players in Story Mode**, on the stairs and against the boss of each house. See [Two players in Story Mode](#two-players-in-story-mode).
 - **Stage selection** with 52 stages: 16 from the game and 36 brought from *Brave Soldiers* and *Soldiers' Soul*.
 - **63 fighters** in the selection screen, up from 26, and extra skins for most of the originals.
 - **Models from three games.** The *Visual* option switches the original cast between the *Sanctuary Battle*, *Brave Soldiers* and *Soldiers' Soul* models.
-- **Character Creator**: turns a 3D model into a playable fighter.
+- **Character Creator**: turns a 3D model into a playable fighter or into a new skin, and edits the fighters already in your game.
 - **Brazilian Portuguese voices**, both official lines from *Soldiers' Soul* and lines dubbed for this project.
 - **More options**: subtitle and voice language, PlayStation or Xbox button icons, unlock all content, model viewer, brightness, window size, and shader preparation to avoid stutter.
 
@@ -161,7 +164,7 @@ Every added fighter plays on top of an original one, which provides the rules an
 | Black Cobra | Restored | *Sanctuary Battle* disc | Shina | 1 |  |
 | Misty | Restored | *Sanctuary Battle* disc | Mu | 1 | Uses Poseidon's moves, so it also needs Brave Soldiers |
 | Black Lizard | Restored | *Sanctuary Battle* disc | Mu | 1 | Uses Poseidon's moves, so it also needs Brave Soldiers |
-| Cassios | Restored | *Sanctuary Battle* disc | Aldebaran | 1 |  |
+| Cassios | Restored | *Sanctuary Battle* disc | Aldebaran | 2 | Second look, "Pegasus", is a 3D model made for this project |
 
 Poseidon is the only added fighter with a complete, approved playtest. The others pass the automatic checks, but most still need a full playtest.
 
@@ -174,12 +177,16 @@ Poseidon is the only added fighter with a complete, approved playtest. The other
 | Runtime for Windows (sound, video, files, controls, 1080p, 60 fps) | Yes |
 | Runtime and build scripts for the Switch | Yes |
 | Character Creator and recompiler source code | Yes |
-| Changes to the converted game code: Versus mode, the new menus, extra fighters | **No** |
-| Model, dubbing, stage and art packages | **No** |
+| Versus mode, two players in Story Mode, the new menus and options, stage selection (16 stages) | Yes, as a list of changes applied to the code you convert |
+| Packages with extra fighters, skins, imported stages, dubbing and title art | **No** |
 
-The last two contain, or are mixed with, pieces of the games, so they stay out. As a result, following the steps below gives you **the base game with this project's runtime**, without Versus mode or the extra fighters. The Character Creator and its installer need those missing packages too.
+The steps below give you **the game with Versus mode, two players in Story Mode, the new options, 1080p and 60 fps**, with the 26 original fighters and the 16 stages of *Sanctuary Battle*. Some new screens show the game's own titles instead of custom ones.
 
-I build the full version from my own discs, and that process has been tested from the discs to a working Windows game. The Windows steps below, using only this repository and a decrypted `EBOOT.elf`, compile to a finished `.exe` in about 30 minutes on my PC. That `.exe` has not been played yet.
+The packages contain material from the games, so they stay out. Without them, the extra fighters and skins do not appear, and the Character Creator cannot run. The recompiler app is meant to create these packages from your own discs; that part is not published yet.
+
+The list of changes, [`game/port_changes.json`](game/port_changes.json), contains only this project's lines. Where a change reuses a piece of the converted code, the file stores its position, not the text.
+
+I followed the Windows steps from a clean copy of this repository and an already decrypted `EBOOT.elf`. The converted code, with the changes applied, matches the code of the version I play, apart from comments. That new `.exe` has not been played yet.
 
 ## Build for Windows
 
@@ -221,14 +228,22 @@ Run the commands in the **x64 Native Tools Command Prompt**, from the repository
    python tools\ppu_lifter.py ..\EBOOT.elf -o ..\lift --functions game\functions.json --hle-stubs ..\imports.json --code-end 0x1181D88
    ```
 
-5. **Convert the sound and video programs.**
+5. **Add Versus mode and the new menus** to the converted code.
+
+   ```bat
+   python apps\Recomp-App\motor\correcoes_v2.py aplica ..\lift game\port_changes.json
+   ```
+
+   It checks every change and stops if your converted code is not the expected one. Run it only once on each conversion.
+
+6. **Convert the sound and video programs.**
 
    ```bat
    python apps\Recomp-App\motor\spu_do_zero_v3.py ..\EBOOT.elf . ..\spu_work
    xcopy /E /I ..\spu_work\spu ..\lift\spu
    ```
 
-6. **Compile.** The 256 MB stack set by `LINK` is required; without it the game crashes.
+7. **Compile.** The 256 MB stack set by `LINK` is required; without it the game crashes.
 
    ```bat
    set LINK=/STACK:0x10000000
@@ -236,16 +251,29 @@ Run the commands in the **x64 Native Tools Command Prompt**, from the repository
    ninja -C game\build_opt
    ```
 
-7. **Run.** `PS3_VFS_ROOT` is the folder that contains `PS3_GAME`.
+8. **Prepare the game folder.** This creates the stage selection images from your disc and the files the game expects after its first installation. It adds a `game` folder next to `PS3_GAME` and uses about 4 GB if it cannot link the file.
+
+   ```bat
+   python -m pip install numpy pillow
+   python apps\Recomp-App\motor\prepara_versus_v1.py C:\path\to\your\dump ..\art
+   ```
+
+9. **Run.** `PS3_VFS_ROOT` is the folder that contains `PS3_GAME`.
 
    ```bat
    set PS3_VFS_ROOT=C:\path\to\your\dump
+   set PS3_ARTE_DIR=%CD%\..\art
+   set PS3_AUDIO_SHUNT=1
    set PS3_BGM_FIX=1
    set PS3_NULL_WRITE=2
+   set PS3_GCM_FLIP_TAKE=0
+   set PS3_GCM_FLIP_WATCHDOG=300
+   set PS3_JOIN_TIMEOUT=3000
+   set PS3_VERBOSE=0
    game\build_opt\SaintSeiyaRecomp.exe ..\EBOOT.elf
    ```
 
-**Turn on 1080p and 60 fps:** in the full version, go to **Opções → Opções de Tela** (Options → Screen). In a build made only from this repository, that menu is missing; close the game and set `render=1080` and `quadros=60` under `[port]` in `port_opcoes.ini`, in the folder you start the game from.
+**Turn on 1080p and 60 fps:** go to **Opções → Opções de Tela** (Options → Screen).
 
 ## Build for Nintendo Switch
 
@@ -332,13 +360,41 @@ This build needs a console that already runs homebrew, or the Eden emulator. Fin
 
 6. Open the homebrew menu and start the game.
 
+## Two players in Story Mode
+
+![A second player choosing a fighter in the Taurus House](docs/screenshots/story-p2-menu.jpg)
+
+In each house, on the stairs and against the boss, "Press START P2" blinks in the top right corner. There is no need to restart the stage.
+
+1. Press **Start** on the second controller.
+2. Choose a fighter with up and down, and confirm with ✕. ○ closes the menu.
+3. The second fighter joins and stays until the end of the house. The two players cannot hurt each other.
+
+If one player falls, they get up after 8 seconds with half their health, as long as the other is still standing.
+
+| House | Who the second player can be |
+|---|---|
+| Aries, Taurus, Gemini, Sagittarius, Capricorn | Seiya, Shiryu, Hyoga, Shun |
+| Cancer | Seiya, Shiryu |
+| Leo | Seiya, Cassios |
+| Virgo | Shun, Seiya, Shiryu, Ikki |
+| Libra | Seiya, Shun, Shiryu |
+| Scorpio | Seiya, Shiryu, Hyoga |
+| Aquarius | Seiya, Hyoga, Shun |
+| Pisces | Seiya, Shun |
+| Pope's Chamber and the final fight | Seiya, Marin |
+
+![Two players against Camus](docs/screenshots/story-p2-fight.jpg)
+
+Cassios needs the package with the extra fighters, which is [not in this repository](#what-you-can-build-from-this-repository).
+
 ## Character Creator
 
-![Character Creator with the Mestre Ares model](docs/screenshots/creator-main.jpg)
+![Character Creator with the Pegasus skin for Cassios](docs/screenshots/creator-main-v3.jpg)
 
-The Character Creator is a Windows app that turns a 3D model into a fighter. Its interface is in Portuguese, so the button names below are given as they appear.
+The Character Creator is a Windows app that turns a 3D model into a fighter or a skin, and edits the ones already in your game. Its interface is in Portuguese, so the button names below are given as they appear.
 
-**To open it**, you need Python 3 with `numpy` and `Pillow`, and [Blender](https://www.blender.org/) to import models and animations. It also needs your game dump and the project's model packages, which are [not in this repository](#what-you-can-build-from-this-repository). With those in place, run `apps\Criador-App\Abrir.bat`.
+**To open it**, you need Python 3 with `numpy` and `Pillow`, and [Blender](https://www.blender.org/) to import models and animations. It also needs your game dump and the project's model packages, which are [not in this repository](#what-you-can-build-from-this-repository). With those in place, run `apps\Criador-App\Abrir.bat`. It asks for the folder where the game is installed and lists every fighter it finds there.
 
 1. **Load a model.** Click **Carregar modelo 3D…** and choose an FBX, GLB, GLTF or OBJ file, or a ZIP from Meshy or Tripo.
 2. **Fit the skeleton**, in the **Esqueleto** tab. Drag the yellow points to the shoulders, elbows, knees and other joints. Both sides move together.
@@ -350,7 +406,7 @@ The Character Creator is a Windows app that turns a 3D model into a fighter. Its
 5. **Choose the moves**, in the list on the right. Each of the 65 actions can use an animation from any fighter. Press ▶ to preview it. For special moves, you can also choose the particles. **[BS]** marks *Brave Soldiers* and **[AO]** marks *Soldiers' Soul*.
 6. **Import animations**, in the **Animações** tab: FBX, GLB, GLTF, BVH or ZIP, with a human skeleton (Meshy, Mixamo, Unreal or 3ds Max). An imported animation is only used where you select it.
 7. **Fill in the Dados tab:** name, title, group, size and cover image.
-8. Click **Salvar personagem**. The fighter is saved as one `.cosmo` file.
+8. Click **Salvar**. The fighter is saved as one `.cosmo` file. To use it, see [Put it in the game](#put-it-in-the-game).
 
 | Skeleton with wing bones | Clothes and hair that swing (pink) |
 |---|---|
@@ -362,29 +418,33 @@ The Character Creator is a Windows app that turns a 3D model into a fighter. Its
 
 ![Animation import tab](docs/screenshots/creator-animations.jpg)
 
-## Install a new character
+## Put it in the game
 
-Installing works on the **full Windows version**, 75x66 or newer. There is no install button yet, so it is done by command.
+This works on the **full Windows version**, 75x68. Close the game first.
 
-> **For now, the installer only takes the model, skeleton, colors, name, title and cover image.** Leave the moves, particles and size at their defaults. If any of them was changed, the installer stops and tells you. The fighter uses the base fighter's moves and voice, which means Seiya's for models you load yourself.
+![Choosing between a changed look, a skin and a new fighter](docs/screenshots/creator-save.jpg)
 
-1. Close the game.
-2. Do a trial run, which changes nothing:
+**To add a skin to a fighter you already have**, open the **No jogo** tab, click the fighter's name, then **Nova skin…**, and choose the 3D model. Fit the skeleton and the colors as shown above.
 
-   ```bat
-   python apps\Criador-App\motor\instala_v1.py ensaio "MyCharacter.cosmo" "C:\path\to\the\game"
-   ```
+**To edit what is already in the game**, open the fighter in the **No jogo** tab and click one of the looks.
 
-3. If it finishes without an error, install:
+When you are done:
 
-   ```bat
-   python apps\Criador-App\motor\instala_v1.py grava "MyCharacter.cosmo" "C:\path\to\the\game"
-   ```
+1. Click **Pôr no jogo…** and choose one:
+   - **Trocar a aparência**: replaces the look you opened.
+   - **Só skin**: adds one more look to the fighter you choose. In the game, it appears under **Mudar Forma**.
+   - **Personagem novo**: adds a new fighter to the Versus list. There are 4 slots.
+2. Click **Conferir**. It checks everything and changes nothing.
+3. Click **Gravar no jogo**. It takes about a minute.
 
-- There are **4 slots** for new characters.
-- Installing a character with the same name replaces the old one, in the same slot.
-- Each installation first copies the files it changes to `antes_personagens_N`, inside the game folder. Each copy takes about 6 GB. To undo an installation, copy those files back.
-- An uninstall command, reordering, and installing on the Switch do not exist yet.
+In the same tab you can rename or remove added skins, and change the name and title of added fighters. **Desfazer a última gravação** goes back one step; only the last one is kept, in `antes_criador` inside the game folder.
+
+**What does not go into the game yet**
+
+- Moves, particles and size. The fighter keeps the moves and voice of the fighter whose skeleton it uses.
+- Wings and swinging parts work only on Seiya's skeleton, and stay still on a skin.
+- The names and selection pictures of the 26 original fighters cannot be changed.
+- There is no installer for the Switch.
 
 ## Play with it in Versus mode
 
@@ -425,7 +485,8 @@ Two XInput controllers are supported. `F9` restarts the game and `F11` toggles f
 - Swinging clothes, hair and the other parts work in the Creator's preview, but have not been checked in a fight yet.
 - Wings go through the floor when the character is lying down.
 - The 60 fps option adds about 16 ms of delay.
-- On the Switch, the menu may show a green patch, and heavy Story Mode scenes drop below 30 fps.
+- Special moves now reach as far as the effect drawn on screen. This was changed for the whole cast and still needs a playtest.
+- On the Switch, the menu may show a green patch.
 
 ## Repository layout
 
@@ -433,7 +494,7 @@ Two XInput controllers are supported. `F9` restarts the game and `F11` toggles f
 |---|---|
 | `game/`, `libs/`, `runtime/` | The Windows port |
 | `tools/` | Converters from PS3 code to C++ |
-| `apps/Criador-App/` | Character Creator and installer |
+| `apps/Criador-App/` | Character Creator |
 | `apps/Recomp-App/` | Recompiler engine and prototype screen |
 | `apps/ferramentas/` | Model and animation converters the apps use |
 | `apps/Switch/` | Switch sources and build scripts |

@@ -2757,14 +2757,38 @@ static int bgm_forced_word(int i, uint32_t off, uint32_t w)
 }
 unsigned long long g_volmon_tick = 0;
 
+/* [75x68] Que som esta' na vaga, pelos dados do proprio jogo: +0x738 = 1 quando vem do disco em fluxo (falas e musica) e 0 quando vem da
+ * memoria (golpes, passos, gritos). Som de memoria com ganho proprio fica como o jogo mandou; antes, o que caia numa vaga de voz ia a 0,9
+ * no lado esquerdo e segurava a musica em x0,25 enquanto houvesse movimento. Ambiente (memoria, ganho 0) segue no caminho antigo. */
+static uint8_t g_som_tipo[24];                /* 1 = som de memoria */
+static uint8_t g_bgm_vista[24];               /* a vaga ja' foi lida pelo misturador (as semeadas podem nunca aparecer) */
+static uint32_t g_voice_orig[24][2];          /* ganho do jogo antes da escala */
+static uint32_t g_espelho[24][2];             /* ganho inventado que foi repetido no lado direito */
+static unsigned long long g_fala_ms = 0ull;   /* ultima fala numa vaga que ja' trocou de som */
+static int som_de_memoria(const uint8_t* c, uint32_t ea, int i);
+static void som_classifica(int i, uint8_t* c);
+static void som_zera(int i);
 extern "C" void ps3_bgm_base_add(uint32_t ea, uint32_t sz)
 {
     int i;
+    const int jogo = vm_base && sz >= 0x1F8u;
+    for (i = 0; i < g_bgm_n && g_bgm_base[i] != ea; i++) {}
+    if (i >= g_bgm_n) {
+        if (jogo && som_de_memoria(vm_base + ea, ea, -1)) return;
+        if (g_bgm_n < 24) i = g_bgm_n;
+        else {
+            for (i = 0; i < 24 && g_bgm_vista[i]; i++) {}
+            if (i >= 24) for (i = 0; i < 24 && g_som_tipo[i] != 1; i++) {}
+            if (i >= 24) return;
+            g_bgm_base[i] = 0u; som_zera(i);
+        }
+        g_bgm_sz[i] = sz; g_bgm_base[i] = ea;
+        if (i == g_bgm_n) g_bgm_n++;
+    }
     if (ea < g_bgm_lo) g_bgm_lo = ea;
     if (ea + sz > g_bgm_hi) g_bgm_hi = ea + sz;
-    for (i = 0; i < g_bgm_n && g_bgm_base[i] != ea; i++) {}
-    if (i < g_bgm_n) { if (g_bgm_sz[i] < sz) g_bgm_sz[i] = sz; return; }
-    if (g_bgm_n < 24) { g_bgm_base[g_bgm_n] = ea; g_bgm_sz[g_bgm_n] = sz; g_bgm_n++; }
+    if (g_bgm_sz[i] < sz) g_bgm_sz[i] = sz;
+    if (jogo) { g_bgm_vista[i] = 1; som_classifica(i, vm_base + ea); }
 }
 /* dia 74o: o gate do FIX roda no store INLINE do lift (ppu_memory.h), que nao
  * passa pelos vm_write32/64 deste arquivo; inicializa o env e semeia as bases
@@ -2860,6 +2884,38 @@ static float menu_vol(int k)
     }
     return (v[k] >= 0.0f && v[k] <= 1.0f) ? v[k] : 1.0f;
 }
+static int som_de_memoria(const uint8_t* c, uint32_t ea, int i)
+{
+    static int on = -1;
+    uint32_t g, esq;
+    if (on < 0) { const char* e = getenv("PS3_SOM_TIPO"); on = !(e && *e == '0'); }
+    if (!on || _v75_be(c) != ea || _v75_be(c + 0xCu) != 1u || _v75_be(c + 0x738u)) return 0;
+    g = _v75_be(c + 0xD8u) | _v75_be(c + 0x1D8u);
+    for (uint32_t k = 0; k < 2u; k++) { const uint32_t d = _v75_be(c + 0xD4u + k * 0x100u); if (i < 0 || d != g_espelho[i][k]) g |= d; }
+    esq = _v75_be(c + 0xD0u);
+    if (i < 0 || !(bgm_forced_word(i, 0xD0u, esq) || (esq == g_voice_last[i][0] && !g_voice_orig[i][0]))) g |= esq;   /* o zero do jogo, mesmo ja' trocado */
+    return (g & 0x7FFFFFFFu) != 0u;
+}
+static void som_classifica(int i, uint8_t* c)   /* na leitura do comando pelo misturador, antes da copia */
+{
+    const int t = som_de_memoria(c, g_bgm_base[i], i);
+    if (t && !g_som_tipo[i] && g_bgm_kind[i] == 2 && g_voice_put_ms[i] && g_voice_put_ms[i] - g_voice_on_ms[i] >= g_duck_min)
+        g_fala_ms = g_voice_put_ms[i];        /* a pausa entre frases continua valendo */
+    g_som_tipo[i] = (uint8_t)t;
+    if (t)
+        for (uint32_t off = 0xD0u, k = 0; k < 2u; off += 0x100u, k++) {   /* desfaz o que o port tenha posto antes de saber */
+            const uint32_t w = _v75_be(c + off); uint32_t n;
+            if (bgm_forced_word(i, off, w)) n = 0u; else if (w && w == g_voice_last[i][k]) n = g_voice_orig[i][k]; else continue;
+            c[off] = (uint8_t)(n >> 24); c[off + 1u] = (uint8_t)(n >> 16); c[off + 2u] = (uint8_t)(n >> 8); c[off + 3u] = (uint8_t)n;
+        }
+    else if (_v75_be(c) == g_bgm_base[i] && _v75_be(c + 0xCu) == 1u && (g_bgm_kind[i] == 1 || (g_bgm_kind[i] == 2 && g_voice_w3p[i])) && !_v75_be(c + 0xD8u) && !_v75_be(c + 0x1D8u))
+        for (uint32_t off = 0xD0u, k = 0; k < 2u; off += 0x100u, k++) {   /* o lado direito acompanha o ganho inventado */
+            const uint32_t w = _v75_be(c + off), d = _v75_be(c + off + 4u);
+            if ((d && d != g_espelho[i][k]) || d == w) continue;
+            g_espelho[i][k] = w;
+            c[off + 4u] = (uint8_t)(w >> 24); c[off + 5u] = (uint8_t)(w >> 16); c[off + 6u] = (uint8_t)(w >> 8); c[off + 7u] = (uint8_t)w;
+        }
+}
 /* Para o ajuste DEPOIS do nivelador (cellAudio.c). Com fala no ar vale 1: a fala nao muda. */
 extern "C" float ps3_menu_vol_musica(void) { return bgm_voice_active() ? 1.0f : menu_vol(0); }
 /* DIA 75u3 [MOVIE]: grava o ganho do filme (big-endian) em p (0 = so' devolve a
@@ -2947,6 +3003,7 @@ extern "C" uint32_t ps3_voice_scale_word(uint32_t ea, uint32_t w)
       if (w == _tw) return w; }
     i = _v75_find(ea, &off);
     if (i < 0 || (off != 0xD0u && off != 0x1D0u)) return w;
+    if (i < 24 && g_som_tipo[i] == 1) return w;
     if (g_u3_selfprom <= 0 && bgm_forced_word(i, off, w)) return w;   /* DIA 75u3 (A1): palavra que o fix da BGM forcou -- nao e' ganho de voz */
     f = _v75_w2f(w);
     if (!(f > 0.0f && f < 8.0f)) return w;
@@ -2996,6 +3053,7 @@ extern "C" uint32_t ps3_voice_scale_word(uint32_t ea, uint32_t w)
     }
     nw = _v75_f2w(novo);
     g_voice_last[i][(off == 0xD0u) ? 0 : 1] = nw;   /* DIA 75c3 [VOLK]: registra o eco */
+    g_voice_orig[i][(off == 0xD0u) ? 0 : 1] = w;
     { unsigned long long _nm = GetTickCount64();
       if (!g_voice_put_ms[i] || _nm - g_voice_put_ms[i] > g_duck_hold) g_voice_on_ms[i] = _nm;
       g_voice_put_ms[i] = _nm; }
@@ -3017,10 +3075,10 @@ static int bgm_voice_active(void)
 {
     unsigned long long _nm = GetTickCount64();
     for (int _i = 0; _i < g_bgm_n; _i++)
-        if (g_bgm_kind[_i] == 2 && !g_voice_fx[_i] && (g_voice_last[_i][0] || g_voice_last[_i][1]) && g_voice_put_ms[_i]
+        if (g_bgm_kind[_i] == 2 && !g_voice_fx[_i] && !g_som_tipo[_i] && (g_voice_last[_i][0] || g_voice_last[_i][1]) && g_voice_put_ms[_i]
             && _nm - g_voice_put_ms[_i] < g_duck_hold
             && _nm - g_voice_on_ms[_i] >= g_duck_min) return 1;   /* DIA 75p3: sinal por tempo, nao pelo eco */
-    return 0;
+    return g_fala_ms && _nm - g_fala_ms < g_duck_hold;
 }
 static float bgm_gain_now(void)
 {
@@ -3118,6 +3176,16 @@ extern "C" uint64_t ps3_bgm_fix_pair64(uint32_t ea, uint64_t v)
 static uint32_t g_set_now, g_set_prev, g_set_born, g_set_over, g_set_clean;
 static uint32_t g_set_pos[24];
 static uint8_t  g_set_def[24], g_set_first;
+static uint32_t g_set_fluxo;                       /* [75x68] vagas com fluxo de 48000 Hz */
+static uint8_t  g_set_ord[24], g_set_n, g_set_pend;
+static void som_zera(int i)                        /* a linha da tabela passa a outra vaga */
+{
+    const uint32_t m = ~(1u << i);
+    g_bgm_kind[i] = g_voice_fx[i] = g_voice_w3p[i] = g_som_tipo[i] = g_set_def[i] = g_bgm_vista[i] = 0;
+    g_voice_base[i] = 0.0f; g_voice_put_ms[i] = g_voice_on_ms[i] = 0ull; g_set_pos[i] = 0u;
+    for (int k = 0; k < 2; k++) g_voice_last[i][k] = g_voice_orig[i][k] = g_bgm_forced[i][k] = g_espelho[i][k] = 0u;
+    g_set_now &= m; g_set_prev &= m; g_set_born &= m; g_set_over &= m; g_set_clean &= m; g_set_fluxo &= m; g_amb &= m; g_demo_mus &= m;
+}
 static void bgm_set_kind(int i, uint8_t kind, int over)
 {
     uint32_t bit = 1u << i;
@@ -3129,43 +3197,63 @@ static void bgm_set_kind(int i, uint8_t kind, int over)
     g_voice_w3p[i] = (kind == 2);
     g_set_clean |= bit;   /* o proximo PUT troca o ganho que o port inventou por 0 */
 }
+static void bgm_set_aplica(uint32_t g, int n, int voz, const char* como)
+{
+    static int nlog = 0;
+    for (int k = 0; k < 24; k++) if ((g >> k) & 1u) bgm_set_kind(k, (n == 6 && k == voz) ? 2 : 1, 1);
+    if (n == 6) g_demo_mus |= g & ~(1u << voz);   /* DIA 75u12 */
+    if (nlog < 200) { nlog++;
+        fprintf(stderr, "[SET] conjunto de %d%s: %s 1o slot=%08X (n=%d)\n", n, como, n == 6 ? "DEMO, voz no" : "musica,", g_bgm_base[voz], nlog); fflush(stderr); }
+}
+/* [75x68] As faixas de um conjunto andam juntas. Quando nascem em duas execucoes do misturador, a contagem por nascimento falha e a musica
+ * virava VOZ (0,9 so' na esquerda, abaixando a si mesma); aqui vale a posicao igual. */
+static void bgm_set_por_posicao(void)
+{
+    const uint32_t c = g_set_now & g_set_fluxo; uint32_t visto = 0;
+    for (int a = 0; a < 24; a++) {
+        uint32_t g = 0; int n = 0, p = a;
+        if (!(((c & ~visto) >> a) & 1u) || !g_set_pos[a]) continue;
+        for (int k = a; k < 24; k++)
+            if (((c >> k) & 1u) && g_set_pos[k] == g_set_pos[a]) { g |= 1u << k; n++; if (g_set_ord[k] < g_set_ord[p]) p = k; }
+        visto |= g;
+        if (n == 5 || n == 6) { bgm_set_aplica(g, n, p, " pela posicao"); g_set_pend = 0; }
+    }
+}
 static void bgm_set_track(int i, uint8_t* ls, uint32_t size)
 {
-    static int on = -1, nlog = 0;
+    static int on = -1;
     uint32_t bit = 1u << i, pos, off;
     int k, n = 0;
     if (on < 0) { const char* e = getenv("PS3_VOICE_SET"); on = !(e && *e == '0'); }
     if (!on || size < 0x1D4u) return;
     if (g_set_now & bit) {   /* comecou outra execucao: decide o conjunto da anterior */
         for (k = 0; k < 24; k++) n += (g_set_born >> k) & 1u;
-        if (n == 5 || n == 6) {
-            for (k = 0; k < 24; k++)
-                if ((g_set_born >> k) & 1u) bgm_set_kind(k, (n == 6 && k == g_set_first) ? 2 : 1, 1);
-            if (n == 6) g_demo_mus |= g_set_born & ~(1u << g_set_first);   /* DIA 75u12 */
-            if (nlog < 200) { nlog++;
-                fprintf(stderr, "[SET] conjunto de %d: %s 1o slot=%08X (n=%d)\n", n,
-                        n == 6 ? "DEMO, voz no" : "musica,", g_bgm_base[g_set_first], nlog); fflush(stderr); }
-        } else {
+        if (n == 5 || n == 6) bgm_set_aplica(g_set_born, n, g_set_first, "");
+        else {
             for (k = 0; k < 24; k++)
                 if (((g_set_born & g_set_over) >> k) & 1u) bgm_set_kind(k, g_set_def[k], 0);
+            if (n) g_set_pend = 90;
         }
+        if (g_set_pend) { --g_set_pend; bgm_set_por_posicao(); }
+        g_set_n = 0;
         g_set_prev = g_set_now; g_set_now = 0u; g_set_born = 0u;
     }
-    g_set_now |= bit;
+    g_set_now |= bit; g_set_ord[i] = g_set_n++;
     pos = _v75_be(ls + 0x18u);
     if (_v75_be(ls + 0xCu) == 1u && g_bgm_kind[i] != 3 && g_bgm_kind[i] != 4
         && pos < 4800u && (!(g_set_prev & bit) || pos < g_set_pos[i])) {
         /* DIA 75w2: vento (20000 Hz) e cachoeira (22050 Hz) nao sao voz; falas sao 24000, DEMO 48000 */
         const uint32_t rate = _v75_be(ls + 0x10u);
-        const int amb = (rate == 20000u || rate == 22050u);
+        const int efeito = (g_som_tipo[i] == 1), amb = (!efeito && (rate == 20000u || rate == 22050u));
         if (amb) g_amb |= bit; else g_amb &= ~bit;
+        if (rate == 48000u && !efeito) g_set_fluxo |= bit; else g_set_fluxo &= ~bit;
         if (amb) {
             static int namb = 0;
             bgm_set_kind(i, 1, 1);
             if (namb < 60) { namb++;
                 fprintf(stderr, "[AMB] slot=%08X taxa=%u (n=%d)\n", g_bgm_base[i], rate, namb); fflush(stderr); }
         }
-        else if (rate == 48000u) { if (!g_set_born) g_set_first = (uint8_t)i; g_set_born |= bit; }
+        else if (rate == 48000u && !efeito) { if (!g_set_born) g_set_first = (uint8_t)i; g_set_born |= bit; }
         else if (g_set_over & bit) bgm_set_kind(i, g_set_def[i], 0);
         g_voice_fx[i] = (_v75_be(ls + 0x10u) == 30000u);   /* so' os bancos de efeito tem 30000 Hz */
     }
@@ -3187,6 +3275,7 @@ extern "C" void ps3_bgm_fix_ls_block(uint32_t ea, uint8_t* ls, uint32_t size)
     for (i = 0; i < g_bgm_n; i++) {
         if (g_bgm_base[i] != ea) continue;
         bgm_set_track(i, ls, size);   /* DIA 75u11 */
+        if (i < 24 && g_som_tipo[i] == 1) return;
         /* DIA 75y2: camada de VOZ -- classificar (word[3] do LS) e escalar os
          * ganhos nao-nulos para o alvo; o PUT do mixer devolve o comando a
          * cada tick, entao sem isso o valor do jogo voltaria. Roda ANTES do
@@ -3223,7 +3312,7 @@ extern "C" void ps3_bgm_fix_ls_block(uint32_t ea, uint8_t* ls, uint32_t size)
                         uint32_t _lw3 = g_voice_last[i][(off == 0xD0u) ? 0 : 1];
                         if (!_lw3) {   /* DIA 75u5: slot w3=1 cujo ganho do jogo e' sempre 0 -> ganho alvo da voz (senao ficaria mudo) */
                             if (i < 0 || i >= 24 || !g_voice_w3p[i]) continue;   /* parada de verdade */
-                            _lw3 = _v75_f2w(g_voice_target); g_voice_last[i][(off == 0xD0u) ? 0 : 1] = _lw3; }
+                            _lw3 = _v75_f2w(g_voice_target); g_voice_last[i][(off == 0xD0u) ? 0 : 1] = _lw3; g_voice_orig[i][(off == 0xD0u) ? 0 : 1] = 0u; }
                         nw = _lw3;
                         { static unsigned long long _v3 = 0; ++_v3;
                           if (_v3 <= 8ull || (_v3 & 255ull) == 0ull)
@@ -3350,7 +3439,7 @@ extern "C" void ps3_bgm_block_done(uint32_t dst, uint32_t len)
                 uint32_t _lw3 = g_voice_last[i][(off == 0xD0u) ? 0 : 1];
                 if (!_lw3) {   /* DIA 75u5: idem na copia em bloco */
                     if (i < 0 || i >= 24 || !g_voice_w3p[i]) continue;
-                    _lw3 = _v75_f2w(g_voice_target); g_voice_last[i][(off == 0xD0u) ? 0 : 1] = _lw3; }
+                    _lw3 = _v75_f2w(g_voice_target); g_voice_last[i][(off == 0xD0u) ? 0 : 1] = _lw3; g_voice_orig[i][(off == 0xD0u) ? 0 : 1] = 0u; }
                 p[0] = (uint8_t)(_lw3 >> 24); p[1] = (uint8_t)(_lw3 >> 16);
                 p[2] = (uint8_t)(_lw3 >> 8);  p[3] = (uint8_t)_lw3;
                 continue;
@@ -3625,11 +3714,11 @@ static ppu_fn ppu_lookup(uint32_t a);
  * ps3_indirect_call_impl in God of War HD gameplay. Targets repeat (vtables,
  * callbacks), so each thread keeps its last hits, tagged with the registration
  * count they were found under; any later registration retires them. */
+struct IcSlot { uint32_t addr, gen; ppu_fn fn; };
+static PPU_THREAD_LOCAL IcSlot t_ic[2048];
 static ppu_fn ppu_lookup_icall(uint32_t a)
 {
-    struct IcSlot { uint32_t addr, gen; ppu_fn fn; };
-    static PPU_THREAD_LOCAL IcSlot t_ic[512];
-    IcSlot& s = t_ic[(a >> 2) & 511u];
+    IcSlot& s = t_ic[(a >> 2) & 2047u];
     const uint32_t gen = __atomic_load_n(&g_fn_gen, __ATOMIC_ACQUIRE);
     if (s.fn && s.addr == a && s.gen == gen) return s.fn;
     ppu_fn fn = ppu_lookup(a);
@@ -4016,7 +4105,34 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx, uint32_t target)
     ps3_indirect_call(ctx);
 }
 
+static void ps3_indirect_call_inteira(ppu_context* ctx);
+/* [75x68] Caminho curto: so' acha a funcao e chama, com as guardas que valem sempre (alvo nulo, partida do programa, recursao). Qualquer sonda de depuracao
+ * ligada, ou alvo fora do comum, cai na inteira. Veio do port do Switch. */
 extern "C" void ps3_indirect_call(ppu_context* ctx)
+{
+    { static int s_curto = -1;
+      if (__builtin_expect(s_curto < 0, 0)) {
+          static const char* const v[] = { "BCTRL_RING","FLOW_FORCE_RTCFG","FSM43","PPU_CSCHECK","PPU_NOOP_BAD_VCALL","PPU_RETWATCH","PPU_STUCKMAX","PPU_TOCFIX","PPU_TOCWATCH","PPU_VCALL_BT","PS3_BREADCRUMB",
+              "PS3_CALLTRACE","PS3_CALLTRACE_FROM","PS3_CALLTRACE_LR","PS3_CALLTRACE_R5","PS3_CALLTRACE_TO","PS3_ICALL_GATE","PS3_PRX_CALLTRACE","SPURS_TRACE","PS3_ICALL_INTEIRA" };
+          int c = 1; for (const char* n : v) if (getenv(n)) c = 0;
+          s_curto = c; }
+      if (__builtin_expect(s_curto, 1)) {
+          const uint32_t a = g_icall_target_set ? g_icall_target : (uint32_t)ctx->ctr;
+          if (a && (a < 0x0028D5DCu || a >= 0x0028DE7Cu)) {
+              const uint32_t gen = __atomic_load_n(&g_fn_gen, __ATOMIC_ACQUIRE); const IcSlot& s = t_ic[(a >> 2) & 2047u];
+              ppu_fn fn = __builtin_expect(s.addr == a && s.gen == gen && s.fn, 1) ? s.fn : ppu_lookup_icall(a); int& prof = g_dispatch_depth;
+              if (__builtin_expect(fn && prof <= 4000, 1)) {
+                  g_active_ctx = ctx; g_icall_target_set = 0; prof++;
+                  if (g_vcall_sp < 128) g_vcall_stk[g_vcall_sp] = a;
+                  g_vcall_sp++; if (__builtin_expect(g_lw_on != 0, 0)) lw_hit_target(ctx, a);
+                  fn(ctx);
+                  while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(ctx); }
+                  if (g_vcall_sp > 0) g_vcall_sp--;
+                  prof--; return;
+              } } } }
+    ps3_indirect_call_inteira(ctx);
+}
+static void ps3_indirect_call_inteira(ppu_context* ctx)
 {
     /* FIX dia 43: trafego virtual da classe da cena demo (run D da vtable
      * 0x1032D58: metodos 0x002FC2CC..0x002FD35C; slot +0x2C =

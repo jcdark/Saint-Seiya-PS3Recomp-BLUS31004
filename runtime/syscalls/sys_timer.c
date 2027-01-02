@@ -161,9 +161,31 @@ static void write_be64(uint32_t addr, uint64_t val)
  *
  * r3 = microseconds
  * -----------------------------------------------------------------------*/
+#ifdef _WIN32
+/* [75x68] Limitador de quadros do jogo (func_00291038): gira em usleep(0) ate' dar a hora do quadro. Dorme quase tudo o que falta e deixa so' o fim
+ * (0,7 ms) para o giro, que acerta o instante. PS3_LIMITADOR=0 volta ao giro. */
+static int limitador_dorme(ppu_context* ctx)
+{
+    extern uint8_t* vm_base; extern uint64_t ppu_timebase_now(void);
+    static int on = -1; static __declspec(thread) HANDLE t; uint32_t w; float per; LARGE_INTEGER due;
+    if (on < 0) { const char* e = getenv("PS3_LIMITADOR"); on = !(e && *e == '0'); }
+    if (!on || !vm_base) return 0;
+    w = _byteswap_ulong(*(volatile uint32_t*)(vm_base + (uint32_t)ctx->gpr[31] + 0x4530)); memcpy(&per, &w, 4);
+    if (!(per > 0.005f && per < 0.1f)) return 0;
+    const double falta = per - (double)(int64_t)(ppu_timebase_now() - ctx->gpr[30]) / 79800000.0;
+    if (falta < 0.0013 || falta > 0.1) return 0;
+    if (!t) t = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* alta resolucao */, TIMER_ALL_ACCESS);
+    due.QuadPart = -(LONGLONG)((falta - 0.0007) * 1e7);
+    if (!t || !SetWaitableTimer(t, &due, 0, NULL, NULL, FALSE)) return 0;
+    WaitForSingleObject(t, 100); return 1;
+}
+#endif
 int64_t sys_timer_usleep(ppu_context* ctx)
 {
     uint64_t usec = LV2_ARG_U64(ctx, 0);
+#ifdef _WIN32
+    if (!usec && (uint32_t)ctx->lr == 0x00291138u && limitador_dorme(ctx)) return CELL_OK;
+#endif
     ppu_thread_note_block(ctx->thread_id);   /* PS3_PRIO_START */
     { extern unsigned long long ps3_qpc_us(void);
       static int n=0; if (PS3_LOG_FIRST(n, 60))

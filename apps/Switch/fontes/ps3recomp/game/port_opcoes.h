@@ -297,6 +297,7 @@ static bool extra_nome(const std::string& s, char16_t* o)   /* UTF-8, 1 a 31 let
     o[n] = 0;
     return n > 0;
 }
+extern "C" int port_nome_latim(const char* s, char16_t* o) { return extra_nome(s, o); }      /* [75x66] */
 static void extras_ler(const char* dir)
 {
     char p[600], l[512];
@@ -377,6 +378,7 @@ extern "C" int port_ptbr_ligar(void) { return g_port_pac[0] != 0; }
 /* [75x14] Desenho dos botoes: 0 = PS3, 1 = Xbox. Para um controle novo, acrescente o nome aqui e o item no menu.
  * Chamada uma vez no boot, antes de o jogo abrir arquivos. */
 extern "C" char g_port_botoes[512];
+extern "C" const char* port_arte(const char* p);   /* [75x64] ppu_recomp_001.cpp */
 static void port_botoes_ligar(void)
 {
 #if defined(_WIN32) || defined(__SWITCH__)

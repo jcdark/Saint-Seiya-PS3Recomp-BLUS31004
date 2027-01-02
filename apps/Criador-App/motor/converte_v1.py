@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """python converte_v1.py PEDIDO.json SAIDA   converte um modelo com as juntas do editor de esqueleto. SAIDA não pode existir.
-PEDIDO: {"nome", "pasta" (modelo carregado) ou null (um dos MODELOS já medidos), "juntas"}"""
+PEDIDO: {"nome", "pasta" (modelo carregado) ou null (um dos MODELOS já medidos), "juntas", "para" (lutador dono do esqueleto; SEY se faltar), "jogo" (pasta do jogo)}"""
 import json, os, shutil, sys
 from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../ferramentas/visual_bravos_v1'))); sys.dont_write_bytecode = True
@@ -31,8 +31,15 @@ def com_partes(nome, J, antes, feito):
     def p1(C, V, T, k, o, na, S, x): W, parte = p0(C, V, T, k, o, na, S, x); return PV.pesos(V, T, W, na, pl), parte
     X2.mapas2, X2.pesos2 = m1, p1; return Pacote, pl
 
+# corpo sem armadura de cada um, de onde saem os pesos; quem não está aqui usa o modelo de sempre
+CORPO = dict(SEY='SEY_00j', SRU='SRU_00j', HYG='HYG_00l', SYN='SYN_00j', IKI='IKI_00j', MRN='MRN_00d', SNA='SNA_00d', MUU='MUU_00e', KMU='KMU_00f', KNN='KNN_00e', IOR='IOR_00e', IOS='IOS_00d', ARD='ARD_00x')
+def dados_de(para):
+    import biblioteca_v2 as L
+    c = CORPO.get(para, para + '_00'); c = c if L.origem(para) and ('resource/chara/%s/%s.emo' % (para, c)) in L.PACOTE.f else para + '_00'; return dict(cod=para, base='%s/%s_00' % (para, para), corpo='%s/%s' % (para, c), escala=1.73 * L.origem(para).perna / L.origem('SEY').perna)
 def main(ped, saida):
-    p = json.load(open(ped, encoding='utf8')); nome, J = p['nome'], p['juntas']; mascara = JV.asas
+    p = json.load(open(ped, encoding='utf8')); nome, J = p['nome'], p['juntas']; mascara = JV.asas; para = p.get('para') or 'SEY'
+    if p.get('jogo'): import montar as M, tenma_formas_v1 as TF; M.JOGO = p['jogo'] + '/jogo/PS3_GAME/USRDIR'; TF.SAIDA = p['jogo'] + '/visuais'      # lê do jogo escolhido na tela
+    if para != 'SEY' and ('asa_raiz' in J or PV.tem(J)): raise SystemExit('ERRO: asas e partes que balançam só funcionam no esqueleto do Seiya. Tire-as na aba Esqueleto')
     if 'asa_raiz' in J: import asas_v1 as AS, biblioteca_v2 as L; mascara = AS.mascara
     X2.mapas2 = mapas2; assert not os.path.exists(saida), saida
     if p.get('pasta'):
@@ -41,6 +48,7 @@ def main(ped, saida):
         V = np.where(asa[:, None], V, W); V[:, 1] -= (chao := V[:, 1].min()); J.update({x: [J[x][0], J[x][1] - chao, J[x][2]] for x in ex_}); im = lambda n, m: np.asarray(Image.open(p['pasta'] + '/' + n).convert(m)); tex = im('textura.png', 'RGB')
         met = im('metal.png', 'L') if os.path.exists(p['pasta'] + '/metal.png') else np.zeros(tex.shape[:2], 'u1'); X2.le = lambda n: (V, z['T'].astype(int), z['uv'].astype(float), tex, met); nada = lambda x, y, z: np.zeros(len(x), bool)
         X2.MODELOS[nome] = dict(cod='SEY', letra='z', dono='', nomes=(nome, nome), base='SEY/SEY_00', corpo='SEY/SEY_00j', escala=1.73, pad=None, ante=None, saia=nada, saia_metal=True, gola=.835, cabelo=lambda r, g, b: r < 0, asas=asa)
+        if para != 'SEY': X2.MODELOS[nome].update(dados_de(para))
         import cores_anime_v2; cores_anime_v2.cores = lambda n, t, uv, k: t      # as cores do arquivo ficam; quem corrige é a aba Cores
     X2.MODELOS[nome] = {**X2.MODELOS[nome], **JV.para_regras(J)}
     pacote = None

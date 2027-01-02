@@ -1,0 +1,17 @@
+# sigla ; arena ; musica ; ingles ; frances ; espanhol ; portugues ; italiano
+HTJ ; 0 ; 1 ; Palace of Aries ; Maison du Bélier ; Templo de Aries ; Casa de Áries ; Casa dell'Ariete
+USI ; 2 ; 7 ; Palace of Taurus ; Maison du Taureau ; Templo de Tauro ; Casa de Touro ; Casa del Toro
+FTG ; 4 ; 26 ; Palace of Gemini ; Maison des Gémeaux ; Templo de Géminis ; Casa de Gêmeos ; Casa dei Gemelli
+KNI ; 6 ; 102 ; Palace of Cancer ; Maison du Cancer ; Templo de Cáncer ; Casa de Câncer ; Casa del Cancro
+SIS ; 9 ; 95 ; Palace of Leo ; Maison du Lion ; Templo de Leo ; Casa de Leão ; Casa del Leone
+OTM ; 11 ; 96 ; Palace of Virgo ; Maison de la Vierge ; Templo de Virgo ; Casa de Virgem ; Casa della Vergine
+TEN ; 14 ; 47 ; Palace of Libra ; Maison de la Balance ; Templo de Libra ; Casa de Libra ; Casa della Bilancia
+SSR ; 16 ; 97 ; Palace of Scorpio ; Maison du Scorpion ; Templo de Escorpio ; Casa de Escorpião ; Casa dello Scorpione
+ITE ; 18 ; 8 ; Palace of Sagittarius ; Maison du Sagittaire ; Templo de Sagitario ; Casa de Sagitário ; Casa del Sagittario
+YGI ; 20 ; 98 ; Palace of Capricorn ; Maison du Capricorne ; Templo de Capricornio ; Casa de Capricórnio ; Casa del Capricorno
+MIZ ; 22 ; 105 ; Palace of Aquarius ; Maison du Verseau ; Templo de Acuario ; Casa de Aquário ; Casa dell'Acquario
+UOZ ; 24 ; 14 ; Palace of Pisces ; Maison des Poissons ; Templo de Piscis ; Casa de Peixes ; Casa dei Pesci
+KYO ; 26 ; 10 ; Chamber of Grand Pope ; Salle du Grand Pope ; Aposentos Sumo Sacerdote ; Sala do Grande Mestre ; Sala del Gran Sacerdote
+ATE ; 27 ; 109 ; Palace of Athena ; Temple d'Athéna ; Templo de Atenea ; Templo de Atena ; Tempio di Atena
+STA ; 29 ; 101 ; Star Hill ; Pic étoilé ; Colina de las Estrellas ; Colina das Estrelas ; Altura delle Stelle
+JGK ; 7 ; 102 ; Yomotsu Hirasaka ; Yomotsu Hirasaka ; Yomotsu Hirasaka ; Yomotsu Hirasaka ; Yomotsu Hirasaka

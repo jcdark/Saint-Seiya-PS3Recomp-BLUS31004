@@ -841,6 +841,29 @@ static unsigned long long pad_now_ms(void)
 #endif
 }
 
+/* PAD_ESTADO=<path>: held state for automated tests, re-read while it exists. One line per port: "port mask lx ly rx ry". */
+static int pad_estado_arq(unsigned porta, unsigned* m, unsigned char* an)
+{
+    static const char* arq; static int leu; static unsigned long long quando; static struct { int tem; unsigned m; int a[4]; } e[4];
+    if (!leu) { leu = 1; arq = getenv("PAD_ESTADO"); }
+    if (!arq || !*arq || porta >= 4) return 0;
+    const unsigned long long agora = pad_now_ms();
+    if (agora - quando >= 8) {
+        FILE* f = fopen(arq, "rb");
+        quando = agora;
+        if (f) {
+            char l[96]; int n = 0;
+            while (fgets(l, sizeof l, f) && n++ < 4) {
+                unsigned p, k; int a[4];
+                if (sscanf(l, "%u %i %d %d %d %d", &p, (int*)&k, a, a + 1, a + 2, a + 3) == 6 && p < 4) { e[p].tem = 1; e[p].m = k; memcpy(e[p].a, a, sizeof a); }
+            }
+            fclose(f);
+        }
+    }
+    if (!e[porta].tem) return 0;
+    *m = e[porta].m; for (int i = 0; i < 4; i++) an[i] = (unsigned char)e[porta].a[i];
+    return 1;
+}
 static void pad_poll_backend(void)
 {
     static unsigned long long s_last_ms = 0;
@@ -859,8 +882,26 @@ static void pad_poll_backend(void)
     pad_poll_sdl2();
 #endif
     if (!s_host_state[0].connected) pad_poll_keyboard();
+    for (unsigned i = 0; i < 2 && i < PAD_MAX_HOST_PORTS; i++) {        /* a test port counts as a connected pad */
+        unsigned m; unsigned char an[4];
+        if (!pad_estado_arq(i, &m, an)) continue;
+        PadHostState* hs = &s_host_state[i];
+        hs->connected = 1; hs->buttons = (u16)m; hs->analog_lx = an[0]; hs->analog_ly = an[1]; hs->analog_rx = an[2]; hs->analog_ry = an[3];
+    }
     pad_track_assign();
     pad_unlock();
+}
+
+/* Buttons of one port as the host sees them now, with the left stick also read as the d-pad (port menus outside the guest's own input). */
+unsigned ps3_pad_estado(unsigned porta)
+{
+    unsigned m = 0; unsigned char a[4] = { 128, 128, 128, 128 };
+    if (porta >= PAD_MAX_HOST_PORTS) return 0;
+    if (s_pad_initialized) pad_poll_backend();
+    if (s_host_state[porta].connected) { m = s_host_state[porta].buttons; a[0] = s_host_state[porta].analog_lx; a[1] = s_host_state[porta].analog_ly; }
+    if (a[1] < 50) m |= 0x10; else if (a[1] > 205) m |= 0x40;
+    if (a[0] < 50) m |= 0x80; else if (a[0] > 205) m |= 0x20;
+    return m;
 }
 
 /* ---------------------------------------------------------------------------

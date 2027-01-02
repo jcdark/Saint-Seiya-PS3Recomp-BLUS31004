@@ -2,7 +2,7 @@
 """Modelo de gerador 3D (FBX em pose A, corpo e armadura numa malha SO', cor + metallic) como forma nova de um lutador.
   python modelo_externo_v2.py NOME PASTA_DE_SAIDA      converte e confere; nao mexe nos pacotes. A pasta nao pode existir
 O v1 separa as partes pelas pecas soltas da malha; aqui elas vem coladas, entao quem separa e' o metallic, a cor e a posicao. Gravar: grava_modelos_v1.py. Passos em GUIA-MODELO-EXTERNO_v4.md."""
-import modelo_externo_v1 as X, modelo_ex_v3 as E3, bravos_golpes as B
+import re, modelo_externo_v1 as X, modelo_ex_v3 as E3, bravos_golpes as B
 from modelo_externo_v1 import *
 
 ARTE = os.path.join(M.RAIZ, 'arte/modelos_externos'); MOLDE = ARTE + '/molde_SEY_00l/SEY_00l'          # materiais e tabelas de luz (forma l do Tenma)
@@ -36,7 +36,11 @@ MODELOS = {
     'shoko_v1': dict(rosto=True, cod='SEY', letra='w', dono='SHO', nomes=('Shoko', 'Shoko'), base='SEY/SEY_00', corpo='SEY/SEY_00j', escala=1.70, queixo=.835, quadril=(.048, .530, .007),
         ombro=(.778, .006), cotovelo=(.190, .672, .025), pulso=(.272, .592, .055), joelho=(.056, .325, .008), tornozelo=(.073, .075, -.006), polegar2=(.288, .550, .094),
         dedos={'Index': ((.322, .552, .0865), (.344, .521, .0865)), 'Middle': ((.322, .552, .0735), (.352, .5185, .0735)), 'Ring': ((.322, .552, .060), (.349, .520, .060)), 'Pinky': ((.319, .552, .0465), (.338, .528, .0465)), 'Thumb': ((.280, .568, .090), (.293, .526, .096))},
-        pad=lambda x, y, z: (x > .06) & (y > .752), ante=lambda x, y, z: x > .17, saia=lambda x, y, z: (y < .625) & (y > .435) & (x < .14), saia_metal=False, saia_pele=False, coxa=.44, gola=.84, cabelo=lambda r, g, b: (r > 1.7 * g) & (r > 1.5 * b) & (r > 60))}
+        pad=lambda x, y, z: (x > .06) & (y > .752), ante=lambda x, y, z: x > .17, saia=lambda x, y, z: (y < .625) & (y > .435) & (x < .14), saia_metal=False, saia_pele=False, coxa=.44, gola=.84, cabelo=lambda r, g, b: (r > 1.7 * g) & (r > 1.5 * b) & (r > 60)),
+    'cassius_pegasus': dict(cod='ARD', letra='y', dono='CSO', ema='x', nomes=('Pégaso', 'Pegaso'), base='ARD/ARD_00x', corpo='ARD/ARD_00x', escala=2.52, queixo=.822, quadril=(.060, .530, -.015),
+        ombro=(.765, -.028), cotovelo=(.195, .630, -.020), pulso=(.272, .545, .040), joelho=(.092, .290, -.012), tornozelo=(.130, .070, -.020), polegar2=(.262, .498, .105),
+        dedos={'Index': ((.304, .503, .0935), (.304, .456, .106)), 'Middle': ((.309, .497, .078), (.313, .443, .097)), 'Ring': ((.314, .492, .062), (.3145, .443, .081)), 'Pinky': ((.3165, .490, .0465), (.311, .447, .061)), 'Thumb': ((.263, .520, .098), (.2605, .477, .112))},
+        pad=lambda x, y, z: (x > .070 + (.80 - y).clip(0) * .6) & (y > .755), ante=lambda x, y, z: x > .17, saia=lambda x, y, z: y < 0, saia_metal=False, coxa=.45, gola=.80, cabelo=lambda r, g, b: (r > 120) & (abs(r - b) < 30))}
 
 def le(nome):
     """-> V (altura 1), T, uv por canto, cor, metallic; o reduzido, se houver"""
@@ -85,6 +89,12 @@ def mapas2(C, o):
 
 alto = lambda o: dict(zip(esqueleto(o), repouso(o)[:, 3, 1]))['Head']          # altura do osso da cabeca: o corpo de onde vem os pesos pode ter outro tamanho
 
+PECAS = {'SEY': ('SHARE_body1', 'SHARE_leg', 'polymsh'), 'HYG': ('SHARE_body', 'SHARE_leg', 'SHARE_finger'), 'IKI': ('SHARE_body', 'SHARE_leg', 'SHARE_finger'), 'SNA': ('PARTS_body', 'SHARE_legs', 'SHARE_arm'), 'ARD': ('body22', 'polymsh93', 'SHARE_finger')}
+FORA = re.compile('face|hair|tooth|tongue|hide|scaf|wing|tail|horn|helm|met$|hat$|chain|glass|neck|cape|mant|skirt|waist|west|buckle|sphere', re.I)
+def pecas(C, x, arq, acha=None):
+    """grupos do modelo do jogo que servem de fonte de pesos. Sem 'acha': tudo o que e' corpo (ou placa presa a ele)"""
+    g = list(partes_da_base(x.le('resource/chara/%s.emo' % arq))); return [n for n in g if (re.search(acha, n, re.I) if acha else not FORA.search(n))]
+
 def pesos2(C, V, T, k, o, na, S, x):
     """copia os pesos do corpo do jogo por regiao; placas rigidas onde o jogo tambem usa placas. x: pacote de onde vem o corpo"""
     ix = {n: i for i, n in enumerate(na)}; e_ = C['escala']; ax, y, z = abs(V[:, 0]), V[:, 1], -V[:, 2]; W = np.zeros((len(V), len(na))); so = np.eye(len(na)); q = C['queixo']; pe = C['pescoco']
@@ -97,8 +107,8 @@ def pesos2(C, V, T, k, o, na, S, x):
         P, w = f
         for r in np.array_split(np.nonzero(quem)[0], quem.sum() // 500 + 1):
             if len(r): d = np.linalg.norm(V[r][:, None] - P[None], axis=2); j = np.argsort(d, 1)[:, :n]; g = 1 / (np.take_along_axis(d, j, 1) + 3e-3) ** 2; W[r] = (w[j] * g[..., None]).sum(1) / g.sum(1)[:, None]
-    tronco, perna, resto = {'SEY': ('SHARE_body1', 'SHARE_leg', 'polymsh'), 'HYG': ('SHARE_body', 'SHARE_leg', 'SHARE_finger'), 'IKI': ('SHARE_body', 'SHARE_leg', 'SHARE_finger'), 'SNA': ('PARTS_body', 'SHARE_legs', 'SHARE_arm')}[C['cod']]; mais = ['SHARE_body', 'SHARE_leg2', 'PARTS_shoes', 'CLOTH_globe', 'modelOPT'] * (C['cod'] == 'SNA'); sem = ('Hanging', 'SCD', 'Face', 'Weapon', 'VFX')
-    Pc, Wc = fonte(C['corpo'], [tronco, perna, resto] + mais, sem); e_braco = [i for i, n in enumerate(na) if n[0] in 'LR' and any(s in n for s in ('Arm', 'hand', 'ARoll', 'Elbow', 'Index', 'Middle', 'Ring', 'Pinky', 'Thumb', 'LH', 'RH'))]; e_perna = [i for i, n in enumerate(na) if n[0] in 'LR' and any(s in n for s in ('Leg', 'Foot', 'Toe', 'Knee', 'Hip'))]
+    tronco_perna_resto = list(PECAS.get(C['cod']) or pecas(C, x, C['corpo'])); mais = ['SHARE_body', 'SHARE_leg2', 'PARTS_shoes', 'CLOTH_globe', 'modelOPT'] * (C['cod'] == 'SNA') + ['body23', 'polymsh91', 'body24', 'body21', 'CLOTH_globe'] * (C['cod'] == 'ARD'); sem = ('Hanging', 'SCD', 'Face', 'Weapon', 'VFX')
+    Pc, Wc = fonte(C['corpo'], tronco_perna_resto + mais, sem); e_braco = [i for i, n in enumerate(na) if n[0] in 'LR' and any(s in n for s in ('Arm', 'hand', 'ARoll', 'Elbow', 'Index', 'Middle', 'Ring', 'Pinky', 'Thumb', 'LH', 'RH'))]; e_perna = [i for i, n in enumerate(na) if n[0] in 'LR' and any(s in n for s in ('Leg', 'Foot', 'Toe', 'Knee', 'Hip'))]
     b_, p_ = Wc[:, e_braco].sum(1), Wc[:, e_perna].sum(1)
     # braco: do lado de fora da axila; a mao fica ao lado da coxa, entao a altura nao basta
     om, co, pu = (np.array(C[n]) for n in ('ombro', 'cotovelo', 'pulso')); reta = lambda h: np.interp(h, [pu[1], co[1], om[1]], [pu[0], co[0], om[0]]); braco = ax > reta(y) - .045; braco &= (y > C['dedos']['Middle'][1][1] - .02) & (ax > .085); asa = C.get('asas', np.zeros(len(V), bool)); braco &= ~asa; solta = np.zeros(len(V), bool)
@@ -106,18 +116,23 @@ def pesos2(C, V, T, k, o, na, S, x):
     fora = braco & (y < om[1] - .06); copia(fora, (Pc[b_ > .5], Wc[b_ > .5])); copia(~fora & (y > C['quadril'][1] + .05), (Pc[p_ < .3], Wc[p_ < .3])); copia(~fora & (y <= C['quadril'][1] + .05), (Pc[b_ < .1], Wc[b_ < .1]))
     copia(solta & (y <= .775), (Pc[(b_ < .1) & (p_ < .3)], Wc[(b_ < .1) & (p_ < .3)])); copia(solta & (y > .775), (Pc[(b_ < .75) & (p_ < .3)], Wc[(b_ < .75) & (p_ < .3)]))
     if C['ante']:                                          # placa do antebraco inteira com ele, mesmo a ponta que passa do cotovelo
-        a = metal & fora & C['ante'](ax, y, z); f = fonte(C['base'], ['CLOTH_arm'], ('Hanging', 'Shoulder', 'Arm1', 'ArmDir', 'Clavicle', 'Elbow')); copia(a, f)
+        a = metal & fora & C['ante'](ax, y, z); ga = ['body22', 'CLOTH_globe'] if C['cod'] == 'ARD' else ['CLOTH_arm'] if C['cod'] in PECAS else pecas(C, x, C['base'], '^CLOTH_(arm|hand)')
+        if ga:
+            f = fonte(C['base'], ga, ('Hanging', 'Shoulder', 'Arm1', 'ArmDir', 'Clavicle', 'Elbow'))
+            if len(f[0]): copia(a, f)
     saia = C['saia'](ax, y, z) & ~fora & (metal | (not C['saia_metal']))
     if not C.get('saia_pele', True): saia &= ~pele      # a coxa por baixo da saia segue a perna
     if C['cod'] == 'HYG': saia &= ~voto(k == C['_amarelo'])      # a calca amarela entre as placas e' corpo
-    if C['cod'] == 'SNA':                                  # os golpes da Shina nao mexem ossos de saia: a barra das placas do lado acompanha um pouco a coxa
+    if C['cod'] in ('SNA', 'ARD'):                         # os golpes da Shina nao mexem ossos de saia: a barra das placas do lado acompanha um pouco a coxa
         for l, s in (('L', 1), ('R', -1)): m = saia & (V[:, 0] * s >= 0); f = .55 * degrau(ax[m], .035, .075) * (1 - degrau(y[m], .49, .59)); W[m] = f[:, None] * so[ix[l + 'Leg1']] + (1 - f)[:, None] * so[ix['Waist']]
-    elif saia.any(): g = {'SEY': ['CLOTH_skirt'], 'HYG': ['CLOTH_skirt'], 'IKI': ['CLOTH_legs']}[C['cod']]; copia(saia, fonte(C['base'], g, ()), 4)
+    elif saia.any():
+        g = {'SEY': ['CLOTH_skirt'], 'HYG': ['CLOTH_skirt'], 'IKI': ['CLOTH_legs']}.get(C['cod']) or pecas(C, x, C['base'], 'skirt|waist|west')
+        if g: copia(saia, fonte(C['base'], g, ()), 4)          # sem saia no modelo dele: a barra segue a coxa
     ombreira = np.zeros(len(V), bool)
     if C['pad']:
-        ombreira = metal & C['pad'](ax, y, z) & (y < q + .03)
+        ombreira = (~pele if C['cod'] == 'ARD' else metal) & C['pad'](ax, y, z) & (y < q + .03)
         for l, s in (('L', 1), ('R', -1)): W[ombreira & (V[:, 0] * s > 0)] = so[ix[l + 'Clavicle']]
-    for l, s in (('L', 1), ('R', -1)): W[(ax > .1) & (y > (.085 if C['cod'] == 'SNA' else .045)) & (y < .2) & (V[:, 0] * s > 0)] = so[ix[l + 'Leg2']]          # asas do tornozelo; a canela ali tambem e' Leg2
+    for l, s in (('L', 1), ('R', -1)): W[(ax > .1) & (y > (.085 if C['cod'] in ('SNA', 'ARD') else .045)) & (y < .2) & (V[:, 0] * s > 0)] = so[ix[l + 'Leg2']]          # asas do tornozelo; a canela ali tambem e' Leg2
     # cabeca: cabelo e elmo rigidos, pele pelo pescoco; mechas compridas passam para o peito abaixo da clavicula
     perto = (ax < .13) & ~ombreira; gola = metal & (y < C['gola']) & ~((ax < .042) & (V[:, 2] < -.02) & (y > q)); t = perto & ~gola & ~cab & (y > pe) & (ax < .1) & (metal | pele | (y > q + .02)); r = y - .6 * V[:, 2] - (q - .818); c = degrau(r, .812, .842); c = np.where(metal, 1, c); n_ = degrau(y, pe + .012, pe + .042)
     if C['cod'] == 'IKI': t |= perto & ~cab & (y > pe + .01) & (ax < .05)
@@ -148,10 +163,10 @@ def estica(em, na, R0, o, P, W, A):
             pior = np.maximum(pior, np.linalg.norm(V[A[:, 0]] - V[A[:, 1]], axis=1) - L0)
     return pior / np.ptp(P[:, 1])
 
-def acerta(em, na, o, P, W, T, parte):
+def acerta(em, na, o, P, W, T, parte, solda=False):
     """a malha vem colada: ponto solto passa a seguir os vizinhos, e o triangulo que liga cabelo, ombreira ou saia ao resto e estica nos golpes sai. -> W, triangulos que ficam"""
     R0 = repouso(o); A = np.unique(np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1), axis=0); a, b = np.sort(parte[A], 1).T; W = W.copy()      # 1 ombreira, 2 cabelo, 3 saia, 4 outro metal, 0 pele e roupa
-    igual = (a == b) | ((a == 0) & (b == 4)); limite = np.where(igual, .09, np.where((a == 1) & (b == 4), .06, np.where((a == 2) | (b == 2), .04, .025)))      # ombreira presa no peitoral fica: cortar abre buraco
+    igual = (a == b) | ((a == 0) & (b == 4)); limite = np.where(igual | (solda & ((a == 1) | (b == 1))), .09, np.where((a == 1) & (b == 4), .06, np.where((a == 2) | (b == 2), .04, .025)))      # ombreira presa no peitoral fica: cortar abre buraco
     for _ in range(6):
         e = estica(em, na, R0, o, P, W, A); r = (e > .03) & igual; m = np.unique(A[r]); m = m[parte[m] != 1]
         if not len(m): break
@@ -204,8 +219,8 @@ def converte(nome, ex, x=None, o=None):
     o = Dois.le('resource/chara/%s.emo' % C['base']); mat = Dois.le('resource/chara/%s.emm' % C['emm']) if 'emm' in C else open(MOLDE + '.emm', 'rb').read(); eb = open(MOLDE + '.emb', 'rb').read(); tm = [d for _, d in emb(eb)]
     V, T, uv, tex, met = le(nome); k, am, metal = classes(C, V, T, uv, tex, met); K = k.max() + 1; med = [np.median(np.median(am[k == i], 1), 0) if (k == i).any() else np.array([128.] * 3) for i in range(K)]
     C['_amarelo'] = min(range(3, K), key=lambda i: med[i][2] - med[i][0]) if K > 3 else -1
-    V = V * [1, 1, -1]; T, uv, am = T[:, ::-1], uv[:, ::-1], am; C, na, S, kt = mapas2(C, o); W, parte = pesos2(C, V, T, k, o, na, S, Dois); em = Dois.le('resource/chara/%s/%s%s.ema' % (C['cod'], C['cod'], 'p' if C['dono'] == 'SFD' else ''))
-    W, fica = acerta(em, na, o, sum(W[:, [i]] * S[i].vai(V) for i in np.unique(np.nonzero(W)[1])), W, T, parte); fora_ = (~fica).sum(); T, uv, am, k = T[fica], uv[fica], am[fica], k[fica]
+    V = V * [1, 1, -1]; T, uv, am = T[:, ::-1], uv[:, ::-1], am; C, na, S, kt = mapas2(C, o); W, parte = pesos2(C, V, T, k, o, na, S, Dois); em = Dois.le('resource/chara/%s/%s%s.ema' % (C['cod'], C['cod'], C.get('ema', 'p' if C['dono'] == 'SFD' else '')))
+    W, fica = acerta(em, na, o, sum(W[:, [i]] * S[i].vai(V) for i in np.unique(np.nonzero(W)[1])), W, T, parte, C['cod'] == 'ARD'); fora_ = (~fica).sum(); T, uv, am, k = T[fica], uv[fica], am[fica], k[fica]
     import cores_anime_v1, cores_anime_v2                  # depois de classes(), que le as cores do arquivo
     tex = cores_anime_v1.cores(tex, uv, k, V, T) if nome == 'tenma_v1' else cores_anime_v2.cores(nome, tex, uv, k); am = amostras(tex, uv); med = [np.median(np.median(am[k == i], 1), 0) if (k == i).any() else med[i] for i in range(K)]
     usa = np.unique(np.nonzero(W)[1]); P = sum(W[:, [i]] * S[i].vai(V) for i in usa); f = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]); f0 = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]); ce = V[T].mean(1); assert (f0 * ce).sum() > 0, 'triangulos ao contrario'
@@ -240,7 +255,7 @@ def converte(nome, ex, x=None, o=None):
             tr = q[tr]; ch = {}; ti = [[ch.setdefault((int(T[a, j]), *uv[a, j].round(5), *Nc[a, j].round(1)), (len(ch), a, j))[0] for j in range(3)] for a in tr]; c = sorted(ch.values()); i_, j_ = np.array([v[1] for v in c]), np.array([v[2] for v in c]); v = T[i_, j_]
             L.append(submalha(P[v], Nc[i_, j_], uv[i_, j_], W[v], np.array(ti), *refs[i]))
     for _, tr in pedacos(T, W): v, ti = np.unique(T[tr], return_inverse=True); L.append(submalha(P[v], Np[v], np.zeros((len(v), 2)), W[v], ti.reshape(-1, 3)[:, ::-1], 'edge', [(i_som, 0, 0x22)]))
-    G = grupos(o); alvo = next(g for g in ('SHARE_body1', 'SHARE_body') if g in [a for a, _, _ in G]); nm_ = {n for n, _, _ in materiais(mat)}; cont = {g: {a: [submodelo(o, m, range(len(na)), lambda s: s if s in nm_ else 'cloth_white', True) for m in ms] for a, (_, ms) in v.items()} for g, _, v in G}; assert desloca(o, next(v for g, _, v in G if g == alvo)) is None; cont[alvo][0] = L; Dc = []; tom = {}
+    G = grupos(o); alvo = next(g for g in ('SHARE_body1', 'SHARE_body', 'body22', 'polymsh', 'CLOTH_body') if g in [a for a, _, _ in G]); nm_ = {n for n, _, _ in materiais(mat)}; cont = {g: {a: [submodelo(o, m, range(len(na)), lambda s: s if s in nm_ else 'cloth_white', True) for m in ms] for a, (_, ms) in v.items()} for g, _, v in G}; assert desloca(o, next(v for g, _, v in G if g == alvo)) is None; cont[alvo][0] = L; Dc = []; tom = {}
     if C.get('rosto_de'):
         oc = Dois.le('resource/chara/%s.emo' % C['rosto_de']); Dc = [d for _, d in emb(Dois.le('resource/chara/%s.emb' % C['rosto_de']))]; assert esqueleto(oc) == na and (repouso(oc) == repouso(o)).all(); tom = {1: Dc[11]}      # a pele do corpo usa a mesma tabela de luz do rosto
         for g, _, v in grupos(oc):

@@ -13,7 +13,16 @@ import alma_formato_v1 as AF
 from alcance_teste_v2 import ossos
 sys.argv = _a
 
-DISCO = M.Cpk(M.JOGO + '/resource.cpk'); PACOTE = M.Cpk(RAIZ + '/visuais/preparo_tenma/todos/patch_data.cpk')
+# o jogo de onde tudo sai: a pasta escolhida na tela (jogo_v1); sem ela, as cópias de trabalho do projeto
+import jogo_v1 as J
+JOGO = None; DISCO = PACOTE = None; ARQS = []
+def usa_jogo(pasta):
+    """passa a ler desta pasta do jogo (None = cópias de trabalho)"""
+    global JOGO, DISCO, PACOTE, ARQS
+    if pasta: n = J.Jogo(pasta); d, p, a = n.disco, n.pacote, [n.pasta + J.DISCO, n.pasta + J.PACOTE]
+    else: a = [M.JOGO + '/resource.cpk', RAIZ + '/visuais/preparo_tenma/todos/patch_data.cpk']; n, d, p = None, M.Cpk(a[0]), M.Cpk(a[1])
+    JOGO, DISCO, PACOTE, ARQS = n, d, p, a; globals().get('_org', {}).clear(); globals().get('_ind', []).clear(); globals().get('_os', []).clear()
+usa_jogo(J.atual())
 ARTE = RAIZ + '/arte/modelos_externos'; SALVOS = RAIZ + '/Criador-App/personagens'
 NOMES = dict(SEY='Seiya', SRU='Shiryu', HYG='Hyoga', SYN='Shun', IKI='Ikki', MRN='Marin', SNA='Shina', JAB='Jabu', MUU='Mu', ARD='Aldebaran', SGA='Saga', KNN='Kanon', DTH='Máscara da Morte',
     IOR='Aiolia', SHK='Shaka', DOK='Dohko', MIR='Miro', IOS='Aiolos', SRA='Shura', KMU='Camus', AFR='Afrodite', RDA='Radamanthys', SRE='Sorento', JMN='Gêmeos (JMN)', SIT='Seiya de Sagitário', ODN='Seiya de Odin',
@@ -159,7 +168,7 @@ def _resumo(c):
 def fichario():
     """{lutador: resumo}. Ler todos leva perto de um minuto; fica guardado e só é refeito se algum pacote mudar"""
     if _ind: return _ind[0]
-    arq = [M.JOGO + '/resource.cpk', RAIZ + '/visuais/preparo_tenma/todos/patch_data.cpk'] + [j + '/resource.cpk' for j in OUTROS.values()]; marca = [[os.path.getsize(a), int(os.path.getmtime(a))] if os.path.exists(a) else None for a in arq]
+    arq = ARQS + [j + '/resource.cpk' for j in OUTROS.values()]; marca = [[os.path.getsize(a), int(os.path.getmtime(a))] if os.path.exists(a) else None for a in arq]
     try:
         d = json.load(open(CACHE, encoding='utf8'))
         if d['marca'] == marca: _ind.append(d['lutadores']); return _ind[0]
@@ -192,7 +201,7 @@ class Modelo:
     """modelo já convertido (malha.npz + .emo): guarda os bytes para irem dentro do .cosmo"""
     def __init__(s, arq):
         s.arq = arq; z = np.load(io.BytesIO(arq['malha.npz'])); s.P, s.W, s.T, s.uv, s.tex = (z[k] for k in ('P', 'W', 'T', 'uv', 'tex')); s.emo_nome = next(n for n in arq if n.endswith('.emo')); o = arq[s.emo_nome]
-        s.base = s.emo_nome[:3]; s.nos = esqueleto(o); g = [no(o, i) for i in range(len(s.nos))]; s.pai = [p for p, _ in g]; s.emo_local = {k: np.array(m, float).reshape(4, 4) for k, (_, m) in zip(s.nos, g)}
+        s.jogo = json.loads(arq['jogo.json']) if 'jogo.json' in arq else None; s.base = s.jogo['origem'] if s.jogo else s.emo_nome[:3]; s.nos = esqueleto(o); g = [no(o, i) for i in range(len(s.nos))]; s.pai = [p for p, _ in g]; s.emo_local = {k: np.array(m, float).reshape(4, 4) for k, (_, m) in zip(s.nos, g)}
         s.R0 = np.array(mundo(s.nos, s.pai, s.emo_local)); s.inv = np.linalg.inv(s.R0); s.cache = {}
         b = origem(s.base); s.local = {k: b.local.get(k, m) for k, m in s.emo_local.items()}; s.na_base = set(b.nos)      # o repouso das pernas no .ema não é o do .emo
         s.perna = b.perna

@@ -57,5 +57,8 @@ NX_IN void nx_lvrx(void* d, uint64_t ea) { vst1q_u8((uint8_t*)d, vqtbl1q_u8(nx_q
 /* leitura a partir da pilha ou da tabela do programa: nunca e' pagina especial (constroi_rapido_v5.py) */
 #define NX_PIL(n, T, I, R, sw) NX_IN T nx_pil##n(uint64_t a) { uint64_t r; __asm__ volatile(I " %" R "0, [%1, %w2, uxtw]" : "=r"(r) : "r"(nx_vb), "r"((uint32_t)a)); return (T)sw((T)r); }
 NX_PIL(8, uint8_t, "ldrb", "w", ) NX_PIL(16, uint16_t, "ldrh", "w", __builtin_bswap16) NX_PIL(32, uint32_t, "ldr", "w", __builtin_bswap32) NX_PIL(64, uint64_t, "ldr", "x", __builtin_bswap64)
+/* gravacao a partir de r1 (constroi_pgo_v4.py): a pilha nunca tem linha reservada por SPU; se um dia tiver, spu_coh_reserve avisa no registro ([nx_pag] pilha) */
+#define NX_PIG(n, T, I, R, sw) NX_IN void nx_pig##n(uint64_t a, T v) { const T s = (T)sw(v); __asm__ volatile(I " %" R "0, [%1, %w2, uxtw]" :: "r"((uint64_t)s), "r"(nx_vb), "r"((uint32_t)a)); }
+NX_PIG(8, uint8_t, "strb", "w", ) NX_PIG(16, uint16_t, "strh", "w", __builtin_bswap16) NX_PIG(32, uint32_t, "str", "w", __builtin_bswap32) NX_PIG(64, uint64_t, "str", "x", __builtin_bswap64)
 /* vperm: 16 bytes escolhidos entre a (0 a 15) e b (16 a 31); d pode ser um dos tres (constroi_rapido_v6.py) */
 NX_IN void nx_vperm(void* d, const void* a, const void* b, const void* c) { const uint8x16x2_t t = {{ vld1q_u8((const uint8_t*)a), vld1q_u8((const uint8_t*)b) }}; vst1q_u8((uint8_t*)d, vqtbl2q_u8(t, vandq_u8(vld1q_u8((const uint8_t*)c), vdupq_n_u8(31)))); }

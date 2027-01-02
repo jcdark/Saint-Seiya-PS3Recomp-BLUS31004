@@ -67,6 +67,10 @@ float rsx_rd_half_be(const u8* p);  /* 2-byte IEEE half -> float  */
  * through the correct context DMA. Reads guest memory; requires vm_base.
  */
 void rsx_fetch_attrib(const rsx_state* st, int idx, u32 vi, float out[4]);
+/* [75x68] Plano de leitura de um lote (rsx_vertex_fetch.c): en = atributos ligados; saida = 16 vetores de 4, so' os de en sao gravados. */
+typedef struct { u32 off, passo, pag; int principal, idx, modo; const u8* base; float fixo[4]; } rsx_plano;
+void rsx_plano_prepara(const rsx_state* st, const int* en, int nen, rsx_plano* pl);
+void rsx_plano_le(const rsx_state* st, rsx_plano* pl, int nen, u32 vi, float* saida);
 
 #ifdef __cplusplus
 }

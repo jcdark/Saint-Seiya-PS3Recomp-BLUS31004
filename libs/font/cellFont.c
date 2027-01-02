@@ -714,6 +714,13 @@ s32 cellFontGetRenderCharGlyphMetrics(CellFont* font, u32 code,
     return rc;
 }
 
+/* A mesma medida, na escala da propria fonte (aqui a fonte e o desenhista usam a mesma escala). [75x68] faltava: o jogo mede com ela as
+ * letras dos numeros e recebia lixo da pilha. */
+s32 cellFontGetCharGlyphMetrics(CellFont* font, u32 code, CellFontGlyphMetrics* metrics)
+{
+    return cellFontGetRenderCharGlyphMetrics(font, code, metrics);
+}
+
 s32 cellFontGetRenderCharGlyphMetricsVertical(CellFont* font, u32 code,
                                                CellFontGlyphMetrics* metrics)
 {

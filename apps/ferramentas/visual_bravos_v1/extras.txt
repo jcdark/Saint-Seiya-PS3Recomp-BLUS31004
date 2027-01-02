@@ -1,0 +1,86 @@
+# formas do Alma sem traje igual no Batalha: personagem, letra, modelo no Alma, nome PT|nome ES (nomes do proprio Alma, encurtados)
+SEY c SEG_00 Armadura Divina|Armadura Divina
+SEY d DSG_00 Armadura Divina OCE|Armadura Divina OCE
+SEY e SEY_07 Bronze Final|Bronce Final
+SEY f DSE_01 Bronze Nova Dourada|Bronce Nueva Dorada
+SEY g DSE_02 Bronze Final OCE|Bronce Final OCE
+SEY h DSE_04 Bronze Nova OCE|Bronce Nueva OCE
+SEY i XSE_00 Bronze Nova sem Máscara|Bronce Nueva sin Casco
+SEY j DSE_00 Roupas Comuns|Ropa Normal
+SEY k DSE_03 Roupa de Treino|Ropa de Entrenamiento
+SIT c SIG_00 Armadura Divina|Armadura Divina
+SRU c SRG_00 Armadura Divina|Armadura Divina
+SRU d SRU_07 Bronze Final|Bronce Final
+SRU e DSR_01 Bronze Nova Dourada|Bronce Nueva Dorada
+SRU f DSR_02 Bronze Final OCE|Bronce Final OCE
+SRU g DSR_04 Bronze Nova OCE|Bronce Nueva OCE
+SRU h XSR_00 Bronze Nova sem Máscara|Bronce Nueva sin Casco
+SRU i LBR_00 Ouro de Libra|Oro de Libra
+SRU j DSR_00 Roupas Comuns|Ropa Normal
+HYG c HGG_00 Armadura Divina|Armadura Divina
+HYG d HYG_07 Bronze Final|Bronce Final
+HYG e HYG_06 Bronze Nova Enfaixado|Bronce Nueva Vendado
+HYG f HYG_08 Bronze Final Enfaixado|Bronce Final Vendado
+HYG g DHY_01 Bronze Nova Dourada|Bronce Nueva Dorada
+HYG h DHY_02 Bronze Final OCE|Bronce Final OCE
+HYG i DHY_04 Bronze Nova OCE|Bronce Nueva OCE
+HYG j XHY_00 Bronze Nova sem Máscara|Bronce Nueva sin Casco
+HYG k AQU_00 Ouro de Aquário|Oro de Acuario
+HYG l DHY_00 Roupas Comuns|Ropa Normal
+SYN c SYG_00 Armadura Divina|Armadura Divina
+SYN d SYN_07 Bronze Final|Bronce Final
+SYN e DSY_01 Bronze Nova Dourada|Bronce Nueva Dorada
+SYN f DSY_02 Bronze Final OCE|Bronce Final OCE
+SYN g DSY_04 Bronze Nova OCE|Bronce Nueva OCE
+SYN h XSY_00 Bronze Nova sem Máscara|Bronce Nueva sin Casco
+SYN i VRG_00 Ouro de Virgem|Oro de Virgo
+SYN j DSY_00 Roupas Comuns|Ropa Normal
+IKI c IKG_00 Armadura Divina|Armadura Divina
+IKI d IKI_07 Bronze Final|Bronce Final
+IKI e DIK_01 Bronze Nova Dourada|Bronce Nueva Dorada
+IKI f DIK_02 Bronze Final OCE|Bronce Final OCE
+IKI g DIK_04 Bronze Nova OCE|Bronce Nueva OCE
+IKI h XIK_00 Bronze Nova sem Máscara|Bronce Nueva sin Casco
+IKI i LEO_00 Ouro de Leão|Oro de Leo
+IKI j DIK_00 Roupas Comuns|Ropa Normal
+MUU c MUG_00 Armadura Divina|Armadura Divina
+MUU d MUU_03 Ouro com Máscara|Oro con Casco
+MUU e DMU_00 Roupas Comuns|Ropa Normal
+ARD c ARG_00 Armadura Divina|Armadura Divina
+ARD d ARD_03 Ouro sem Máscara|Oro sin Casco
+SGA c SGG_00 Armadura Divina|Armadura Divina
+SGA d SGA_02 Sobrepeliz|Surplice
+SGA e SGA_03 Ouro com Máscara|Oro con Casco
+DTH c DTG_00 Armadura Divina|Armadura Divina
+DTH d DTH_02 Sobrepeliz|Surplice
+DTH e DTH_03 Ouro sem Máscara|Oro sin Casco
+IOR c IRG_00 Armadura Divina|Armadura Divina
+IOR d IOR_03 Ouro sem Máscara|Oro sin Casco
+IOR e DIR_00 Roupa de Treino|Ropa de Entrenamiento
+SHK c SHG_00 Armadura Divina|Armadura Divina
+SHK d SHK_03 Ouro com Máscara|Oro con Casco
+DOK c DOG_00 Armadura Divina|Armadura Divina
+MIR c MIG_00 Armadura Divina|Armadura Divina
+MIR d MIR_03 Ouro sem Máscara|Oro sin Casco
+IOS c ISG_00 Armadura Divina|Armadura Divina
+IOS d DIS_00 Roupa de Treino|Ropa de Entrenamiento
+SRA c SAG_00 Armadura Divina|Armadura Divina
+SRA d SRA_02 Sobrepeliz|Surplice
+SRA e SRA_03 Ouro sem Máscara|Oro sin Casco
+SRA f DSA_00 Ouro OCE|Oro OCE
+KMU c KMG_00 Armadura Divina|Armadura Divina
+KMU d KMU_02 Sobrepeliz|Surplice
+KMU e KMU_03 Ouro sem Máscara|Oro sin Casco
+KMU f DKM_00 Roupas Comuns|Ropa Normal
+AFR c AFG_00 Armadura Divina|Armadura Divina
+AFR d AFR_02 Sobrepeliz|Surplice
+AFR e AFR_03 Ouro com Máscara|Oro con Casco
+KNN c KNN_00 Escama sem Máscara|Escama sin Casco
+KNN d KNN_02 Ouro de Gêmeos|Oro de Géminis
+KNN e DKN_00 Roupas Comuns|Ropa Normal
+MRN c DMR_02 Prata sem Máscara|Plata sin Máscara
+MRN d DMR_00 Roupa de Treino|Ropa de Entrenamiento
+MRN e DMR_01 Treino sem Máscara|Entrenamiento sin Máscara
+SNA c DSN_02 Prata sem Máscara|Plata sin Máscara
+SNA d DSN_00 Roupa de Treino|Ropa de Entrenamiento
+SNA e DSN_01 Treino sem Máscara|Entrenamiento sin Máscara

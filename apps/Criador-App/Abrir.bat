@@ -1,7 +1,7 @@
 @echo off
-rem Criador de personagens, segunda versao. Nao abre nem altera o jogo.
+rem Criador de personagens, terceira versao: le os personagens da pasta do jogo e grava nele so quando voce clica em "Gravar no jogo".
 set PYTHONIOENCODING=utf8
 set PYTHONDONTWRITEBYTECODE=1
 cd /d "%~dp0motor"
-python servidor_v2.py
+python servidor_v3.py
 if errorlevel 1 pause

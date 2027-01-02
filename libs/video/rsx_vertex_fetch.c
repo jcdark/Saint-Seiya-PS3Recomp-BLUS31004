@@ -26,6 +26,57 @@ float rsx_rd_half_be(const u8* p)
     float o; memcpy(&o, &f, 4); return o;
 }
 
+void rsx_fetch_attrib(const rsx_state* st, int idx, u32 vi, float out[4]);
+/* [75x68] Plano de leitura de um lote: tipo, passo e endereco de cada atributo ligado ficam prontos, e cada vertice so' converte. Mesmos valores de
+ * rsx_fetch_attrib, que segue atendendo os casos raros (divisor, meia precisao, normais compactadas, menos de 4 bytes). */
+#if defined(__x86_64__) || defined(_M_X64)
+#include <smmintrin.h>
+extern u32 cellGcmResolveIO(u32 offset);
+#define VF_SSE __attribute__((target("sse4.1")))
+VF_SSE void rsx_plano_prepara(const rsx_state* st, const int* en, int nen, rsx_plano* pl)
+{
+    static int on = -1; if (on < 0) { const char* e = getenv("RSX_PLANO"); on = !(e && *e == '0'); }
+    for (int i = 0; i < nen; i++) {
+        const rsx_vertex_attrib* a = &st->vertex_attribs[en[i]]; rsx_plano* p = &pl[i]; u32 n = a->size ? a->size : 4; if (n > 4) n = 4;
+        p->off = a->offset & 0x7FFFFFFFu; p->passo = a->stride; p->principal = (a->offset & 0x80000000u) != 0; p->pag = 0xFFFFFFFFu; p->idx = en[i]; p->base = 0; p->modo = 0;
+        if (on && vm_base && rsx_vertex_freq_plain(a->frequency, (st->frequency_divider_op >> en[i]) & 1u)) {
+            if (a->type == 2) p->modo = n;                                                       /* 1 a 4: float */
+            else if (n == 4 && (a->type == 4 || a->type == 7)) p->modo = a->type == 4 ? 5 : 6;   /* bytes, 0..1 ou inteiros */
+            else if (n == 4 && (a->type == 1 || a->type == 5)) p->modo = a->type == 1 ? 7 : 8;   /* 16 bits, -1..1 ou inteiros */
+        }
+        for (u32 k = 0; k < 4; k++) { p->fixo[k] = k < n && p->modo ? 0.0f : st->vertex_data4f[en[i]][k]; }
+        if (!p->principal && p->modo) p->base = vm_base + cellGcmResolveLocated(1, 0);
+    }
+}
+VF_SSE void rsx_plano_le(const rsx_state* st, rsx_plano* pl, int nen, u32 vi, float* saida /* 16 x 4 */)
+{
+    const __m128i sw4 = _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3), sw2 = _mm_set_epi8(-1, -1, -1, -1, -1, -1, -1, -1, 6, 7, 4, 5, 2, 3, 0, 1);
+    for (int i = 0; i < nen; i++) {
+        rsx_plano* p = &pl[i]; float* o = saida + p->idx * 4; const u8* q; __m128i x; __m128 f;
+        if (!p->modo) { rsx_fetch_attrib(st, p->idx, vi, o); continue; }
+        const u32 off = p->off + vi * p->passo;
+        if (!p->principal) q = vm_base + (u32)((u32)(p->base - vm_base) + off);
+        else {
+            if ((off >> 20) != p->pag) { const u32 e = cellGcmResolveIO(off & ~0xFFFFFu); if (!e) { rsx_fetch_attrib(st, p->idx, vi, o); continue; } p->pag = off >> 20; p->base = vm_base + e; }
+            q = p->base + (off & 0xFFFFFu);
+        }
+        switch (p->modo) {
+        case 4: f = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)q), sw4)); break;
+        case 3: x = _mm_insert_epi32(_mm_loadl_epi64((const __m128i*)q), *(const int*)(q + 8), 2); f = _mm_or_ps(_mm_castsi128_ps(_mm_shuffle_epi8(x, sw4)), _mm_loadu_ps(p->fixo)); break;
+        case 2: f = _mm_or_ps(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadl_epi64((const __m128i*)q), sw4)), _mm_loadu_ps(p->fixo)); break;
+        case 1: f = _mm_or_ps(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_cvtsi32_si128(*(const int*)q), sw4)), _mm_loadu_ps(p->fixo)); break;
+        case 5: f = _mm_div_ps(_mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(*(const int*)q))), _mm_set1_ps(255.0f)); break;
+        case 6: f = _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(*(const int*)q))); break;
+        default: f = _mm_cvtepi32_ps(_mm_cvtepi16_epi32(_mm_shuffle_epi8(_mm_loadl_epi64((const __m128i*)q), sw2))); if (p->modo == 7) f = _mm_div_ps(f, _mm_set1_ps(32767.0f)); break;
+        }
+        _mm_storeu_ps(o, f);
+    }
+}
+#else
+void rsx_plano_prepara(const rsx_state* st, const int* en, int nen, rsx_plano* pl) { (void)st; for (int i = 0; i < nen; i++) pl[i].idx = en[i]; }
+void rsx_plano_le(const rsx_state* st, rsx_plano* pl, int nen, u32 vi, float* saida) { for (int i = 0; i < nen; i++) rsx_fetch_attrib(st, pl[i].idx, vi, saida + pl[i].idx * 4); }
+#endif
+
 void rsx_fetch_attrib(const rsx_state* st, int idx, u32 vi, float out[4])
 {
     /* A disabled attribute array feeds the CONSTANT vertex attribute register

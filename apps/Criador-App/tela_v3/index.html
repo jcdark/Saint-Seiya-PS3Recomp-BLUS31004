@@ -20,7 +20,8 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:330px minmax(300px,1
 .col+.col{border-left:1px solid var(--linha)}
 .centro{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .campo,select{width:100%;height:32px;background:var(--campo);border:1px solid var(--linha-forte);border-radius:4px;padding:0 8px}
-header select{width:auto;max-width:230px}
+header select{width:auto;max-width:190px}
+#aviso{flex:1 1 180px;min-width:0;text-align:right}@media(min-width:1180px){header{flex-wrap:nowrap}header .bt{flex:none}header select{flex:none;width:170px}}
 .bt{height:32px;padding:0 14px;background:#262c59;border:1px solid var(--linha-forte);border-radius:4px;cursor:pointer;white-space:nowrap}
 .bt:hover:not(:disabled){background:#313871}.bt:disabled{opacity:.45;cursor:not-allowed}
 .bt.forte{background:var(--ouro);border-color:var(--ouro);color:#1d1702;font-weight:600}
@@ -51,7 +52,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
 .grupo h3{position:sticky;top:-14px;background:var(--janela);margin:0;padding:10px 0 6px;font-size:13px;color:#5aa9f0;z-index:1}
 #aviso{padding:0 4px;min-height:20px;flex:0 1 auto;min-width:0;max-width:24vw}.erro{color:var(--erro)}.ok{color:var(--ok)}.fraco{color:var(--fraco)}
 .vazio{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--fraco);padding:20px}
-.abas{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:0 0 14px}
+.abas{display:grid;grid-template-columns:repeat(5,auto);gap:4px;margin:0 0 14px}
 .abas button{background:none;border:0;border-bottom:2px solid var(--linha);padding:6px 0;cursor:pointer;color:var(--fraco);font-size:13px}
 .abas button[aria-selected=true]{color:var(--ouro);border-color:var(--ouro);font-weight:600}
 .dica{color:var(--fraco);font-size:13px;margin:6px 0 12px}
@@ -74,6 +75,12 @@ canvas.pega{cursor:crosshair}canvas.pinta{cursor:none}
 #divisa{position:absolute;top:0;bottom:0;left:50%;border-left:1px solid var(--linha-forte);pointer-events:none}
 #divisa span{position:absolute;left:12px;top:10px;color:var(--fraco);font-size:13px;white-space:nowrap;text-shadow:0 1px 3px #000}
 @media(max-width:1000px){body{height:auto}main{grid-template-columns:1fr}.palco{height:60vh;flex:none}.col+.col{border-left:0;border-top:1px solid var(--linha)}}
+#pasta{display:flex;gap:8px;align-items:center;justify-content:space-between}#pasta span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fraco);font-size:13px}
+#gente{margin-top:10px}#gente details{border-bottom:1px solid var(--linha)}#gente summary{display:flex;justify-content:space-between;gap:8px;padding:7px 2px;cursor:pointer;list-style:none}#gente summary::-webkit-details-marker{display:none}
+#gente summary small{color:var(--fraco)}#gente details[open] summary{color:var(--ouro);font-weight:600}#gente .itens{padding:0 0 12px}
+.item{display:flex;gap:6px;align-items:center;margin-top:4px}.item .bt{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;font-weight:400}.item .bt[aria-current=true]{border-color:var(--ouro);color:var(--ouro)}.item .volta{flex:none;padding:4px 2px}
+dialog{background:var(--janela);color:var(--texto);border:1px solid var(--linha-forte);border-radius:6px;padding:18px 20px;width:min(520px,92vw)}dialog::backdrop{background:#0b0d1fb8}
+dialog fieldset{border:0;padding:0;margin:0}.jeito{display:grid;grid-template-columns:20px 1fr;gap:8px;padding:10px 0;border-bottom:1px solid var(--linha);cursor:pointer}.jeito input{accent-color:var(--ouro);margin:3px 0 0;align-self:start}.jeito .dica{margin:2px 0 0}.dentro{padding:0 0 12px 28px}.diz{min-height:42px;margin:14px 0 0;font-size:13px}.diz p{margin:0 0 4px}
 </style>
 </head>
 <body>
@@ -83,16 +90,24 @@ canvas.pega{cursor:crosshair}canvas.pinta{cursor:none}
   <button class="bt" id="carregar" disabled title="Aceita FBX, GLB, GLTF, OBJ ou o ZIP do Meshy e do Tripo">Carregar modelo 3D…</button>
   <select id="abrirModelo" aria-label="Abrir um modelo que já está no criador" disabled></select>
   <select id="abrirArquivo" aria-label="Abrir personagem salvo" disabled></select>
-  <button class="bt forte" id="salvar" disabled>Salvar personagem</button>
+  <button class="bt" id="salvar" disabled>Salvar</button>
+  <button class="bt forte" id="porJogo" disabled>Pôr no jogo…</button>
 </header>
 <main>
   <section class="col" aria-label="Edição do personagem">
-    <div class="abas" role="tablist"><button role="tab" data-aba="dados" aria-selected="true">Dados</button><button role="tab" data-aba="esqueleto" aria-selected="false">Esqueleto</button><button role="tab" data-aba="cores" aria-selected="false">Cores</button><button role="tab" data-aba="anims" aria-selected="false">Animações</button></div>
+    <div class="abas" role="tablist"><button role="tab" data-aba="nojogo" aria-selected="true">No jogo</button><button role="tab" data-aba="dados" aria-selected="false">Dados</button><button role="tab" data-aba="esqueleto" aria-selected="false">Esqueleto</button><button role="tab" data-aba="cores" aria-selected="false">Cores</button><button role="tab" data-aba="anims" aria-selected="false">Animações</button></div>
+    <div id="nojogo">
+      <div id="semPasta" hidden><h2>Onde está o jogo?</h2><p class="dica">Escolha a pasta instalada, a que tem o Jogar.bat. Com ela, todos os personagens e as roupas de cada um aparecem aqui para editar.</p><button class="bt forte larga" id="pasta1">Escolher a pasta do jogo…</button></div>
+      <div id="comPasta" hidden><div id="pasta"><span id="pastaTxt"></span><button class="volta" id="pasta2">Trocar pasta</button></div>
+        <label class="rot" for="busca">Procurar personagem ou roupa</label><input class="campo" id="busca" type="search" autocomplete="off">
+        <div id="gente"></div><div id="volta1" hidden><p class="dica" id="volta1Txt"></p><button class="bt larga" id="desfazer" style="margin-top:0">Desfazer a última gravação</button></div></div>
+    </div>
     <div id="falta" hidden><p><b>Falta um passo.</b> O modelo já carregou, mas ainda não está preso ao esqueleto do jogo. Confira as juntas na aba Esqueleto; se estiverem certas, aplique.</p><button class="bt forte larga" data-aplica>Aplicar esqueleto e continuar</button></div>
     <div id="esqueleto" hidden>
       <p class="dica" id="esqVazio">Abra ou carregue um modelo primeiro.</p>
       <div id="esqAbre" hidden><p class="dica">Coloque cada junta na dobra certa do modelo. O personagem aparece como veio do arquivo, e os dois lados se movem juntos.</p><button class="bt forte larga" id="editar">Editar esqueleto</button></div>
       <div id="esqEdita" hidden>
+        <label class="rot" for="para">Para quem é este corpo</label><select id="para"></select><p class="dica" id="paraDica"></p>
         <label class="rot" for="asaOn">Tipo de esqueleto</label><select id="asaOn"><option value="">Comum</option><option value="1">Com asas</option></select>
         <p class="dica" id="asaDica"></p>
         <fieldset id="partes"><legend class="rot">Partes que balançam</legend><div class="duas"></div></fieldset>
@@ -143,7 +158,7 @@ canvas.pega{cursor:crosshair}canvas.pinta{cursor:none}
       <p class="dica"><b>Aceita:</b> FBX binário, GLB, GLTF, BVH ou ZIP com um deles, de esqueleto humano (Meshy, Mixamo, Unreal, 3ds Max). Em FBX, exporte com a malha do personagem.</p>
       <div id="clipes"></div><h2 style="margin-top:18px">Minhas animações <span id="contaMinhas" class="fraco"></span></h2><div id="minhas"></div>
     </div>
-    <fieldset id="dados" disabled style="border:0;padding:0;margin:0;min-width:0">
+    <fieldset id="dados" hidden disabled style="border:0;padding:0;margin:0;min-width:0">
     <h2>Personagem</h2>
     <label class="rot" for="nome">Nome</label><input class="campo" id="nome" maxlength="40" autocomplete="off">
     <label class="rot" for="titulo">Título (ex.: Cavaleiro de Pégaso)</label><input class="campo" id="titulo" maxlength="60" autocomplete="off">
@@ -161,15 +176,25 @@ canvas.pega{cursor:crosshair}canvas.pinta{cursor:none}
     <div class="palco"><canvas id="tela"></canvas>
       <div class="titulo"><b id="pose"></b><br><span id="poseDe" class="fraco"></span></div>
       <div id="juntas" hidden></div><div id="divisa" hidden><span>Rode para aproximar; botão direito arrasta</span></div><div id="sobe"><button class="bt" data-olha="rosto">Rosto</button><input type="range" id="altura" min="-0.2" max="3.2" step="0.01" value="0.95" aria-label="Subir ou descer a vista"><button class="bt" data-olha="corpo">Corpo</button><button class="bt" data-olha="pes">Pés</button></div><div id="pincel" hidden></div><div id="par" hidden></div>
-      <div class="vazio" id="vazio"><div><p>Carregue um modelo seu (FBX, GLB, GLTF, OBJ ou ZIP),<br>ou abra um dos que já estão no criador.</p><button class="bt forte" id="carregar2" disabled>Carregar modelo 3D…</button></div></div>
+      <div class="vazio" id="vazio"><div><p>Abra um personagem na aba No jogo,<br>ou carregue um modelo seu (FBX, GLB, GLTF, OBJ ou ZIP).</p><button class="bt forte" id="carregar2" disabled>Carregar modelo 3D…</button></div></div>
       <div id="ocupado" hidden role="status"><div><b id="ocupadoTxt"></b><br><span id="ocupadoSeg" class="fraco"></span></div></div></div>
     <div class="toca" id="toca"><button class="bt" id="poseT">Pose T</button><button class="bt" id="tocar" aria-label="Tocar ou pausar">Pausar</button>
       <input type="range" id="linha" min="0" max="0" value="0" aria-label="Quadro da animação"><span id="quadro"></span>
       <label class="marca"><input type="checkbox" id="lento">Lento</label><label class="marca"><input type="checkbox" id="verOssos">Esqueleto</label><label class="marca"><input type="checkbox" id="centro" checked>Centralizar</label></div>
     <div class="ef" id="efeitos" hidden><label class="rot" for="partDe" style="margin-top:0">Partículas deste especial</label><select id="partDe"></select><ul id="listaEf"></ul></div>
   </section>
-  <section class="col" aria-label="Movimentos"><h2>Movimentos <span id="conta" class="fraco"></span></h2><div id="faltaMov" hidden><p>Os movimentos aparecem depois de aplicar o esqueleto.</p><button class="bt forte larga" data-aplica>Aplicar esqueleto</button></div><div id="movs"></div></section>
+  <section class="col" aria-label="Movimentos"><h2>Movimentos <span id="conta" class="fraco"></span></h2><p class="dica">Servem para conferir o corpo em movimento. A troca de golpes fica guardada no arquivo, mas ainda não vai para o jogo.</p><div id="faltaMov" hidden><p>Os movimentos aparecem depois de aplicar o esqueleto.</p><button class="bt forte larga" data-aplica>Aplicar esqueleto</button></div><div id="movs"></div></section>
 </main>
+<dialog id="por" aria-labelledby="porT"><form method="dialog"><h2 id="porT">Pôr no jogo</h2><fieldset id="porF">
+  <label class="jeito" id="jTroca"><input type="radio" name="jeito" value="troca"><span>Trocar a aparência de <b id="porArq"></b><p class="dica">O modelo editado entra no lugar do que você abriu.</p></span></label>
+  <div class="dentro" id="dTroca"><label class="marca"><input type="checkbox" id="porCapa">Trocar também a imagem de capa, pela da aba Dados</label></div>
+  <label class="jeito"><input type="radio" name="jeito" value="skin"><span>Só skin<p class="dica">Mais uma roupa em "Mudar Forma", com os golpes e a voz do dono.</p></span></label>
+  <div class="dentro" id="dSkin"><label class="rot" for="porDono">De quem</label><select id="porDono"></select><div class="par"><span><label class="rot" for="porNome">Nome da skin</label><input class="campo" id="porNome" maxlength="31" autocomplete="off"></span><span><label class="rot" for="porNomeEs">Em espanhol</label><input class="campo" id="porNomeEs" maxlength="31" autocomplete="off"></span></div></div>
+  <label class="jeito"><input type="radio" name="jeito" value="novo"><span>Personagem novo<p class="dica" id="porVagas"></p></span></label></fieldset>
+  <div class="diz" id="porDiz" role="status"></div><div class="linhaBt"><button class="bt" value="sai">Cancelar</button><button class="bt forte" id="porVai" type="button">Conferir</button></div></form></dialog>
+<dialog id="nomes" aria-labelledby="nomesT"><form method="dialog"><h2 id="nomesT"></h2><div class="par"><span><label class="rot" for="nNome">Nome</label><input class="campo" id="nNome" maxlength="31" autocomplete="off"></span><span><label class="rot" for="nNomeEs">Nome em espanhol</label><input class="campo" id="nNomeEs" maxlength="31" autocomplete="off"></span></div>
+  <div class="par" id="nTit"><span><label class="rot" for="nTitulo">Título</label><input class="campo" id="nTitulo" maxlength="60" autocomplete="off"></span><span><label class="rot" for="nTituloEs">Título em espanhol</label><input class="campo" id="nTituloEs" maxlength="60" autocomplete="off"></span></div>
+  <div class="linhaBt" style="margin-top:16px"><button class="bt" value="sai">Cancelar</button><button class="bt forte" id="nVai" value="vai">Gravar no jogo</button></div></form></dialog>
 <script>
 'use strict';
 const $=i=>document.getElementById(i), E=(t,p={},...f)=>{const e=Object.assign(document.createElement(t),p);e.append(...f);return e};
@@ -351,7 +376,7 @@ cv.oncontextmenu=e=>e.preventDefault();cv.onmousedown=e=>{if(e.button==1)e.preve
 function vaiY(y){cam.y=Math.max(-.2,Math.min(3.2,y));$('altura').value=cam.y}
 function olha(o){                                          // rosto, corpo inteiro ou pés, na medida do personagem aberto
   const q=Ed?Ed.J.queixo[1]*ALT:P?(P.repouso[P.ossos.indexOf('Head')]?.[1]-P.chao)*ficha.escala||P.altura*ficha.escala*.88:1.5;
-  cam.b=0;const cabe=m=>m/(Math.tan(.3)*Math.min(1,larg3()/cv.clientHeight));cam.d=o=='rosto'?Math.max(1.1,cabe(.25)):o=='pes'?cabe(.62):4.2;vaiY(o=='rosto'?q+.06:o=='pes'?.35:.95)}
+  cam.b=0;const cabe=m=>m/(Math.tan(.3)*Math.min(1,larg3()/cv.clientHeight));const h=Ed||!P?1.73:Math.max(1.73,P.altura*ficha.escala);cam.d=o=='rosto'?Math.max(1.1,cabe(.25)):o=='pes'?cabe(.62):Math.max(4.2,cabe(h*.62));vaiY(o=='rosto'?q+.06:o=='pes'?.35:h*.55)}
 cv.onpointerleave=()=>{$('pincel').hidden=$('par').hidden=true};
 cv.onpointermove=e=>{
   if(arr?.pinta){const n=Math.min(24,Math.max(1,Math.ceil(Math.hypot(e.clientX-arr.x,e.clientY-arr.y)/Math.max(2,$('pincel').offsetWidth/6)))),x=arr.x,y=arr.y;let m;for(let i=1;i<=n;i++){m=mira({clientX:x+(e.clientX-x)*i/n,clientY:y+(e.clientY-y)*i/n});if(!!m.em2==arr.em2){const p=pontoDe(m);if(p)dab(p)}}arr.x=e.clientX;arr.y=e.clientY;mostraPincel(m);return}
@@ -376,13 +401,14 @@ async function abre(corpo){
 }
 const poeTextura=(alvo,img)=>{gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,alvo);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)};
 async function poePersonagem(p,conserva){                   // conserva: a ficha continua depois de mexer no esqueleto
+  ini.primeiros[p.base]=p.primeiros;ini.nomes[p.base]??=p.nome_base;if(!conserva&&!p.ficha&&p.do_jogo)p.ficha={nome:p.do_jogo.dono||'',titulo:'',grupo:'Outros',tamanho:'medio',escala:1,movimentos:Object.fromEntries(p.movimentos.map(a=>[a,p.base+':'+a])),particulas:{}};
   const[malha,img]=await Promise.all([api('/api/malha?id='+p.id).then(r=>r.arrayBuffer()),api('/api/textura?id='+p.id).then(r=>r.blob()).then(createImageBitmap)]);
   const velhas=conserva&&ficha;fechaEd();ferramenta(null);P=p;P.iWaist=p.ossos.indexOf('Waist');anim=null;atual=null;efs=[];
   const d=malhaCpu=new Float32Array(malha);[vMalha]=vao(d);nMalha=d.length/13;
   const l=new Float32Array(p.linhas.flatMap(([a,b])=>[...preso(a),...preso(b)]));[vOssos]=vao(l);nOssos=l.length/13;[vMarcas,bMarcas]=vao(new Float32Array(13));
   texCpu=E('canvas',{width:img.width,height:img.height});texCpu.getContext('2d',{willReadFrequently:true}).drawImage(img,0,0);poeTextura(tCor,img);const camada=velhas?copiaCamada():null,img2=!velhas&&p.pintura?await createImageBitmap(await(await api('/api/pintura?id='+p.id)).blob(),{premultiplyAlpha:'premultiply'}):null;preparaPintura(img.width,img.height,img2);if(camada)trocaCamada(camada);
   ficha=velhas||p.ficha||{nome:'',titulo:'',grupo:'Bronze',tamanho:'medio',escala:1,movimentos:Object.fromEntries(p.movimentos.map(a=>[a,p.base+':'+a])),particulas:{}};
-  ficha.cores??=COR0();if(!velhas)retrato=p.retrato;await atualizaMinhas();mostraDados();mostraCores();montaMovs();poseT();$('dados').disabled=$('salvar').disabled=false;$('vazio').hidden=true;paineis()}
+  ficha.cores??=COR0();if(!velhas)retrato=p.retrato;await atualizaMinhas();mostraDados();mostraCores();montaMovs();poseT();$('dados').disabled=$('salvar').disabled=false;$('porJogo').disabled=!Jo;$('vazio').hidden=true;paineis();if(!velhas)olha('corpo');montaGente()}
 
 /* ---------- editor de esqueleto ---------- */
 const PT={queixo:'Queixo',ombro:'Ombro',cotovelo:'Cotovelo',pulso:'Pulso',quadril:'Quadril',joelho:'Joelho',tornozelo:'Tornozelo',polegar2:'Polegar: meio',Thumb_a:'Polegar: base',Thumb_b:'Polegar: ponta',Index_a:'Indicador: base',Index_b:'Indicador: ponta',Middle_a:'Médio: base',Middle_b:'Médio: ponta',Ring_a:'Anelar: base',Ring_b:'Anelar: ponta',Pinky_a:'Mínimo: base',Pinky_b:'Mínimo: ponta',asa_raiz:'Asa: raiz, nas costas',asa_topo:'Asa: topo',asa_meio:'Asa: meio',asa_ponta:'Asa: ponta'};
@@ -406,7 +432,7 @@ async function abreEd(f){
     guarda(){Ed.hist.push(JSON.stringify(Ed.J));if(Ed.hist.length>60)Ed.hist.shift();Ed.zera()},
     zera(){Ed.base=null;for(const[i,v,x]of[['eTam',100,'%'],['eLar',100,'%'],['eSob',0,'%']]){$(i).value=v;$(i+'T').textContent=v+x}},
     perto(e){const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let m=null,md=15;for(const j of Ed.todas()){const q=naTela(Ed.mundo(j.k,j.s)),d=Math.hypot(q[0]-x,q[1]-y)-(j.k==Ed.sel?3:0);if(d<md){md=d;m=j}}return m},
-    asa(){const tem=!!Ed.J.asa_raiz;$('asaOn').value=tem?'1':'';$('asaOn').disabled=!f.asa;$('asaDica').textContent=!f.asa?'Este modelo usa outro lutador como base; o esqueleto com asas só existe sobre o Seiya.':tem?'Quatro pontos em cada asa. Ela se mexe nos golpes.':f.achou?'Achei asas neste modelo. No Comum, elas ficam duras, presas ao peito.':'Com asas: para modelos que já têm asas na malha. Ele move as asas, não as cria.';$('ponto').replaceChildren(...[...Object.keys(PT).filter(k=>Ed.J[k]),...Object.keys(Ed.J).filter(parteDe)].map(k=>new Option(Ed.nome(k),k)));$('partes').disabled=!f.asa;$('partes').lastChild.replaceChildren(...Object.entries(f.nomes_partes).map(([k,n])=>{const c=E('input',{type:'checkbox',checked:Object.keys(Ed.J).some(x=>parteDe(x)==k),onchange:()=>Ed.parte(k,c.checked)});return E('label',{className:'marca'},c,n)}));Ed.pega();Ed.escolhe(Ed.J[Ed.sel]?Ed.sel:'ombro')},
+    asa(){const tem=!!Ed.J.asa_raiz;$('asaOn').value=tem?'1':'';$('asaOn').disabled=!f.asa;poePara(f);$('asaDica').textContent=!f.asa?'Este modelo usa outro lutador como base; o esqueleto com asas só existe sobre o Seiya.':tem?'Quatro pontos em cada asa. Ela se mexe nos golpes.':f.achou?'Achei asas neste modelo. No Comum, elas ficam duras, presas ao peito.':'Com asas: para modelos que já têm asas na malha. Ele move as asas, não as cria.';$('ponto').replaceChildren(...[...Object.keys(PT).filter(k=>Ed.J[k]),...Object.keys(Ed.J).filter(parteDe)].map(k=>new Option(Ed.nome(k),k)));$('partes').disabled=!f.asa;$('partes').lastChild.replaceChildren(...Object.entries(f.nomes_partes).map(([k,n])=>{const c=E('input',{type:'checkbox',checked:Object.keys(Ed.J).some(x=>parteDe(x)==k),onchange:()=>Ed.parte(k,c.checked)});return E('label',{className:'marca'},c,n)}));Ed.pega();Ed.escolhe(Ed.J[Ed.sel]?Ed.sel:'ombro')},
     nome:k=>PT[k]||f.nomes_partes[parteDe(k)]+': '+PT_FIO[k.split('_')[1]],
     parte(k,com){Ed.guarda();const l=Object.keys(f.partes).filter(x=>parteDe(x)==k);for(const x of l)if(com)Ed.J[x]=[...f.partes[x]];else delete Ed.J[x];Ed.asa();if(com)Ed.escolhe(l.at(-2))},
     pega(){                                                  // pinta de rosa a malha que as partes marcadas vão mexer
@@ -440,12 +466,12 @@ function todoEsqueleto(){                                    // tamanho em volta
   for(const k in Ed.J){const b=Ed.base[k];Ed.J[k]=[b[0]*t*l,b[1]*t+y,b[2]*t]}Ed.numeros()}
 async function espera(txt,pedidoInicial){                    // trabalho demorado, com o tempo correndo na tela
   const t0=Date.now();$('ocupado').hidden=false;$('ocupadoTxt').textContent=txt;const rel=setInterval(()=>$('ocupadoSeg').textContent=Math.round((Date.now()-t0)/1000)+' s',500);$('ocupadoSeg').textContent='';
-  try{const{tarefa}=await(await pedidoInicial).json();for(;;){await new Promise(r=>setTimeout(r,500));const t=await(await api('/api/tarefa?n='+tarefa)).json();if(t.erro)throw Error(t.erro);if(t.pronto)return t.resultado}}
+  try{const{tarefa}=await(await pedidoInicial).json();for(;;){await new Promise(r=>setTimeout(r,500));const t=await(await api('/api/tarefa?n='+tarefa)).json();if(t.passo)$('ocupadoTxt').textContent=t.passo;if(t.erro)throw Error(t.erro);if(t.pronto)return t.resultado}}
   finally{clearInterval(rel);$('ocupado').hidden=true}}
 async function escolhe(tipo){avisa('Escolha o arquivo na janela do Windows.');const{caminho}=await(await api('/api/escolhe',{tipo})).json();avisa(caminho?'':'Nenhum arquivo escolhido.');return caminho}
 async function carregaModelo(caminho){
   if(!podeSair())return;
-  try{caminho??=await escolhe('modelo');if(!caminho)return;const f=await espera('Lendo o modelo no Blender…',api('/api/importa_modelo',{caminho}));P=null;ficha=null;retrato=null;mudou=false;$('dados').disabled=$('salvar').disabled=true;$('movs').replaceChildren();fechaEd();await abreEd(f);recarregaModelos();
+  try{caminho??=await escolhe('modelo');if(!caminho)return;const f=await espera('Lendo o modelo no Blender…',api('/api/importa_modelo',{caminho}));P=null;ficha=null;retrato=null;mudou=false;$('dados').disabled=$('salvar').disabled=$('porJogo').disabled=true;$('movs').replaceChildren();fechaEd();await abreEd(f);recarregaModelos();
     avisa(`Modelo carregado${f.triangulos_antes>f.triangulos?`, reduzido de ${f.triangulos_antes.toLocaleString('pt-BR')} para ${f.triangulos.toLocaleString('pt-BR')} triângulos`:''}. ${f.cor?'':'O arquivo veio sem textura de cor. '}${f.esqueleto?'As juntas vieram do esqueleto do arquivo.':'As juntas são um palpite: confira antes de aplicar.'}`,f.cor?'ok':'erro')}
   catch(e){avisa('Não carregou: '+e.message,'erro')}}
 
@@ -552,7 +578,7 @@ $('auto').onclick=async()=>{const j=await(await api('/api/fonte_auto?f='+Ed.f.fo
 for(const[i,jeito]of[['giraLado','lado'],['giraTombo','tombo']])$(i).onclick=async()=>{try{const f=await(await api('/api/gira',{fonte:Ed.f.fonte,jeito})).json();fechaEd();await abreEd(f)}catch(e){avisa(e.message,'erro')}};
 document.querySelectorAll('[data-aplica]').forEach(b=>b.onclick=()=>$('aplicar').click());document.querySelectorAll('[data-olha]').forEach(b=>b.onclick=()=>olha(b.dataset.olha));$('altura').oninput=e=>{cam.y=+e.target.value};
 $('cancelar').onclick=()=>{fechaEd();paineis();if(P)poseT();else{$('vazio').hidden=false;$('pose').textContent=$('poseDe').textContent=''}avisa('Esqueleto sem mudança.')};
-$('aplicar').onclick=async()=>{const n=Ed.f.nome;try{const p=await espera('Prendendo o modelo ao esqueleto do jogo. Costuma levar menos de um minuto…',api('/api/converte',{fonte:Ed.f.fonte,juntas:Ed.J}));await poePersonagem(p,!!P);mudou=true;avisa('Esqueleto aplicado em '+n.replace(/_/g,' ')+'. Toque uma animação para conferir as dobras.','ok')}catch(e){avisa('Não aplicou: '+e.message,'erro')}};
+$('aplicar').onclick=async()=>{const n=Ed.f.nome;try{const p=await espera('Prendendo o modelo ao esqueleto do jogo. Costuma levar menos de um minuto…',api('/api/converte',{fonte:Ed.f.fonte,juntas:Ed.J,para:$('para').value}));await poePersonagem(p,!!P);mudou=true;avisa('Esqueleto aplicado em '+n.replace(/_/g,' ')+'. Toque uma animação para conferir as dobras.','ok')}catch(e){avisa('Não aplicou: '+e.message,'erro')}};
 for(const[i,k]of GERAL)$(i).oninput=e=>{ficha.cores.geral[k]=+e.target.value;mudou=true};$('cTemp').oninput=e=>{ficha.cores.temp=+e.target.value;mudou=true};
 $('pegar').onclick=()=>{if(!pegando&&ficha.cores.trocas.length>=12){avisa('O limite é de 12 trocas por personagem.','erro');return}pegando=!pegando;cv.classList.toggle('pega',pegando);$('pegar').textContent=pegando?'Cancelar':'Pegar cor no personagem';if(pegando){ferramenta(null);poseT();avisa('Clique na parte do personagem que você quer mudar.')}};
 $('abreMalha').onclick=()=>{mudaVista(!vista);jan.z=1;jan.x=jan.y=.5};$('verLinhas').onclick=()=>{linhas=!linhas;$('verLinhas').setAttribute('aria-pressed',linhas);if(linhas&&!vista)mudaVista(true)};
@@ -573,11 +599,63 @@ $('partDe').onchange=e=>{const v=e.target.value;if(v)ficha.particulas[atual]=v;e
 $('foto').onclick=()=>{if(Ed)return;desenha(true);const n=Math.min(cv.width,cv.height),c=E('canvas',{width:512,height:512});c.getContext('2d').drawImage(cv,(cv.width-n)/2,(cv.height-n)/2,n,n,0,0,512,512);retrato=c.toDataURL('image/png').split(',')[1];mudou=true;mostraDados()};
 $('escolheImg').onclick=()=>$('arqImg').click();
 $('arqImg').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const r=new FileReader();r.onload=()=>{retrato=r.result.split(',')[1];mudou=true;mostraDados()};r.readAsDataURL(f)};
-$('salvar').onclick=async()=>{
-  if(!ficha.nome.trim()){avisa('Dê um nome ao personagem antes de salvar.','erro');$('nome').focus();return}
+let arqSalvo='';
+async function salva(){                                     // -> nome do arquivo guardado, ou ''
+  if(!ficha.nome.trim()){avisa('Dê um nome ao personagem antes de salvar.','erro');aba('dados');$('nome').focus();return ''}
   $('salvar').disabled=true;avisa(temCor()?'Salvando e gravando as cores novas…':'Salvando…');await new Promise(r=>setTimeout(r,30));
-  try{const r=await(await api('/api/salva',{id:P.id,ficha,retrato,textura:temCor()?assaTextura():null,pintura:ficha.pintado?camadaPng():null})).json();mudou=false;listas(r.salvos);avisa('Salvo em Criador-App\\personagens\\'+r.arquivo,'ok')}catch(e){avisa('Não salvou: '+e.message,'erro')}
-  $('salvar').disabled=false};
+  try{const r=await(await api('/api/salva',{id:P.id,ficha,retrato,textura:temCor()?assaTextura():null,pintura:ficha.pintado?camadaPng():null})).json();mudou=false;arqSalvo=r.arquivo;listas(r.salvos);avisa('Salvo em Criador-App\\personagens\\'+r.arquivo,'ok');return r.arquivo}
+  catch(e){avisa('Não salvou: '+e.message,'erro');return ''}finally{$('salvar').disabled=false}}
+$('salvar').onclick=salva;
+
+/* ---------- a pasta do jogo ---------- */
+let Jo=null, alvo=null, abertos=new Set();                  // alvo: de quem será a skin do modelo que se está carregando
+const liso=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(), pessoa=c=>Jo?.personagens.find(p=>p.cod==c), ESPERA='Gravando no jogo. Não abra o jogo agora…';
+function poeJogo(j){Jo=j;$('semPasta').hidden=!!j;$('comPasta').hidden=!j;$('porJogo').disabled=!j||!P;if(!j)return;$('pastaTxt').textContent=$('pastaTxt').title=j.pasta;$('volta1').hidden=!j.desfazer;$('volta1Txt').textContent='Última gravação: '+(j.desfazer||[]).join('; ')+'.';montaGente()}
+function montaGente(){
+  if(!Jo)return;const q=liso($('busca').value.trim()),c=$('gente');c.replaceChildren();let n=0;
+  for(const p of Jo.personagens){
+    const so=q&&!liso(p.nome).includes(q),ks=p.skins.filter(k=>!so||liso(k.nome).includes(q));if(so&&!ks.length)continue;n++;
+    const d=E('details',{open:abertos.has(p.cod)||!!q&&so},E('summary',{},p.nome,E('small',{textContent:p.skins.length==1?'1 modelo':p.skins.length+' modelos'})));let cheio=false;
+    const enche=()=>{if(cheio)return;cheio=true;const i=E('div',{className:'itens'});
+      for(const k of ks){const b=E('button',{className:'bt',textContent:k.nome,title:'Abrir no editor ('+k.arq+')',onclick:()=>{abertos.add(p.cod);abre({jogo:k.arq,cod:p.cod})}});b.setAttribute('aria-current',P?.do_jogo?.arq==k.arq);
+        i.append(E('div',{className:'item'},b,...(k.extra?[E('button',{className:'volta',textContent:'Renomear',onclick:()=>renomeia(p,k)}),...(p.skins.length>1?[E('button',{className:'volta',textContent:'Tirar',onclick:()=>tira(p,k)})]:[])]:[])))}
+      i.append(E('div',{className:'linhaBt'},E('button',{className:'bt',textContent:'Nova skin…',title:'Carrega um modelo 3D para ser mais uma roupa de '+p.nome,onclick:()=>{alvo=p.cod;carregaModelo()}}),...(p.novo?[E('button',{className:'bt',textContent:'Nome e título…',onclick:()=>textos(p)})]:[])));d.append(i)};
+    d.ontoggle=()=>{if(d.open){abertos.add(p.cod);enche()}else abertos.delete(p.cod)};if(d.open)enche();c.append(d)}
+  if(!n)c.append(E('p',{className:'dica',textContent:'Nenhum personagem ou roupa com esse nome.'}))}
+$('busca').oninput=montaGente;
+async function trocaPasta(){avisa('Escolha a pasta na janela do Windows.');try{const r=await(await api('/api/jogo_escolhe',{})).json();if(!r.escolhido){avisa('Nenhuma pasta escolhida.');return}location.reload()}catch(e){avisa('Não serviu: '+e.message,'erro')}}
+$('pasta1').onclick=$('pasta2').onclick=()=>{if(podeSair()){mudou=false;trocaPasta()}};
+async function noJogo(pedido,grava){const r=await espera(grava?ESPERA:'Conferindo…',api('/api/no_jogo',{pedido,grava}));if(grava){poeJogo(r.jogo);avisa('Gravado no jogo: '+r.feito[0]+'.','ok')}return r}
+const faz=async p=>{try{await noJogo(p,true)}catch(e){avisa('Não gravou: '+e.message,'erro')}};
+function pergunta(tit,v,comTit){return new Promise(ok=>{$('nomesT').textContent=tit;$('nTit').hidden=!comTit;[$('nNome').value,$('nNomeEs').value,$('nTitulo').value,$('nTituloEs').value]=v;const d=$('nomes');d.returnValue='';d.onclose=()=>ok(d.returnValue=='vai'?{nome:$('nNome').value,nome_es:$('nNomeEs').value,titulo:$('nTitulo').value,titulo_es:$('nTituloEs').value}:null);d.showModal()})}
+async function renomeia(p,k){const r=await pergunta('Skin de '+p.nome,[k.nome,k.nome_es,'',''],false);if(r)faz({tipo:'nome_skin',skin:k.arq,nome:r.nome,nome_es:r.nome_es})}
+async function textos(p){const r=await pergunta('Textos de '+p.nome,p.textos,true);if(r)faz({tipo:'textos',dono:p.cod,...r})}
+function tira(p,k){if(confirm('Tirar do jogo a skin "'+k.nome+'" de '+p.nome+'? Dá para voltar em "Desfazer a última gravação", enquanto não houver outra.'))faz({tipo:'tira_skin',skin:k.arq})}
+$('desfazer').onclick=()=>{if(confirm('Voltar o jogo ao estado de antes? '+$('volta1Txt').textContent))faz({tipo:'desfaz'})};
+/* para quem: o esqueleto do jogo em que o modelo de fora é preso */
+function poePara(f){const s=$('para');if(s.f!==f){s.f=f;const g=[...new Set((Jo?.personagens||[{base:'SEY'}]).map(p=>p.base))].sort((a,b)=>quem(a).localeCompare(quem(b),'pt'));s.replaceChildren(...g.map(c=>new Option(quem(c),c)));s.disabled=!f.novo;s.value=f.novo?(alvo&&pessoa(alvo)?.base)||P?.esqueleto||'SEY':P?.esqueleto||'SEY';if(!s.value)s.value='SEY'}
+  const de=Jo?Jo.personagens.filter(p=>p.base==s.value).map(p=>p.nome):[];$('paraDica').textContent=!f.novo?'Este modelo já tem dono.':(alvo&&pessoa(alvo)?.base==s.value?'Skin para '+pessoa(alvo).nome+'. ':'')+(de.length>1?'Serve também para '+de.filter(n=>n!=quem(s.value)&&n!=pessoa(alvo)?.nome).join(', ')+'.':'');
+  if(s.value!='SEY'){$('asaOn').disabled=true;$('partes').disabled=true}else $('partes').disabled=false}
+$('para').onchange=()=>{if(Ed){if($('para').value!='SEY'&&(Ed.J.asa_raiz||Object.keys(Ed.J).some(parteDe))){avisa('Asas e partes que balançam só funcionam no esqueleto do Seiya. Tire-as antes de trocar.','erro');$('para').value='SEY'}Ed.asa()}};
+/* pôr no jogo */
+const jeito=()=>document.querySelector('input[name=jeito]:checked')?.value;let conferido='';
+const pedidoPor=()=>jeito()=='skin'?{tipo:'skin',dono:$('porDono').value,nome:$('porNome').value,nome_es:$('porNomeEs').value}:jeito()=='troca'?{tipo:'troca',capa:$('porCapa').checked}:{tipo:'novo'};
+function mexeu(){conferido='';$('porVai').textContent='Conferir';$('porDiz').replaceChildren();$('dSkin').hidden=jeito()!='skin';$('dTroca').hidden=jeito()!='troca'||!pessoa(P.do_jogo?.cod)?.novo||!retrato}
+$('porJogo').onclick=()=>{
+  if(!P||!Jo)return;const j=P.do_jogo,s=$('porDono'),serve=Jo.personagens.filter(p=>p.base==P.esqueleto);s.replaceChildren(...serve.map(p=>new Option(p.nome,p.cod)));s.value=serve.some(p=>p.cod==alvo)?alvo:j&&serve.some(p=>p.cod==j.cod)?j.cod:serve[0]?.cod;
+  $('jTroca').hidden=!j;$('porArq').textContent=j?(j.dono||j.arq)+(j.skin?', '+j.skin:''):'';$('porCapa').checked=false;const n=Jo.personagens.filter(p=>p.meu).length;$('porVagas').textContent='Entra na lista do Versus com o nome, o título e a capa da aba Dados, e os golpes e a voz de '+quem(P.base)+'. Vagas usadas: '+n+' de 4.';
+  document.querySelector(`input[name=jeito][value=${alvo?'skin':j?'troca':'novo'}]`).checked=true;$('porNome').value=j?'':ficha.nome.slice(0,31);$('porNomeEs').value='';mexeu();$('por').showModal()};
+$('por').oninput=mexeu;
+$('porVai').onclick=async()=>{
+  const d=pedidoPor(),b=$('porVai'),diz=(t,c)=>$('porDiz').replaceChildren(...[].concat(t).map(x=>E('p',{className:c,textContent:x})));
+  if(d.tipo=='skin'&&!d.nome.trim()){diz('Dê um nome à skin.','erro');$('porNome').focus();return}
+  b.disabled=$('porF').disabled=true;
+  try{if(mudou||!arqSalvo||arqSalvo.id!==P.id){diz('Salvando o arquivo…','fraco');const a=await salva();if(!a)throw Error('o arquivo não foi salvo');arqSalvo=Object.assign(new String(a),{id:P.id})}
+    d.arquivo=String(arqSalvo);const ch=JSON.stringify(d);
+    if(conferido!=ch){diz('Conferindo…','fraco');const r=await noJogo(d,false);conferido=ch;diz([...r.feito,'O jogo precisa estar fechado. A gravação leva cerca de um minuto.'],'');b.textContent='Gravar no jogo'}
+    else{$('por').close();await noJogo(d,true);alvo=null}
+  }catch(e){if($('por').open)diz(e.message,'erro');else avisa('Não gravou: '+e.message,'erro')}
+  finally{b.disabled=$('porF').disabled=false}};
 addEventListener('beforeunload',e=>{if(mudou)e.preventDefault()});
 const bonito=m=>m.replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
 function poeModelos(){const g=(r,l,p)=>{const o=E('optgroup',{label:r});o.append(...l.map(m=>new Option(bonito(m),p+m)));return o};$('abrirModelo').replaceChildren(new Option('Modelos do criador…',''),...(ini.importados.length?[g('Carregados por você',ini.importados,'+')]:[]),g('Já convertidos',ini.modelos,'-'))}
@@ -588,6 +666,7 @@ function listas(sv){$('abrirArquivo').replaceChildren(new Option(sv.length?'Abri
     if(!gl)throw Error('este computador não liberou o WebGL 2');monta3d();ini=await(await api('/api/inicio')).json();
     for(const x of ini.indice){(MESMO[chave(x.l,x.a)]??=[]).push(x);(TIPO[x.a.slice(0,3).replace('SP_','SPA')]??=[]).push(x)}
     poeModelos();TIPO.PART=ini.particulas;$('carregar').disabled=$('carregar2').disabled=false;await atualizaMinhas(ini.minhas);$('abrirModelo').disabled=false;listas(ini.salvos);
+    poeJogo(ini.jogo);if(ini.jogo)$('abrirModelo').title='';
     avisa(ini.indice.length.toLocaleString('pt-BR')+' animações de '+Object.keys(ini.nomes).length+' lutadores.');requestAnimationFrame(laco);
   }catch(e){avisa('Não iniciou: '+e.message,'erro')}
 })();

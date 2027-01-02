@@ -706,7 +706,7 @@ u32 cellGcmSetupContext(u32 ctx_out_addr, u32 cmdSize, u32 ioSize, u32 ioAddress
     u32 cmdbuf = ioAddress;                 /* FIFO lives at the IO region start */
     {
         const char* e = getenv("GCM_FIFO_SEGMENT");
-        const u32 seg = e ? (u32)strtoul(e, NULL, 0) : 0;
+        const u32 seg = e ? (u32)strtoul(e, NULL, 0) : 0x10000u;   /* [75x68] padrao ligado: o jogo nao espera mais a fila inteira esvaziar; 0 desliga */
         if (seg >= 0x1000 && (seg & 0xFFFu) == 0 && cmdSize >= 2 * seg) {
             s_seg_size = seg;
             s_ring_begin = cmdbuf;
@@ -1446,6 +1446,14 @@ static unsigned long long park_since;
  * catches up instead. Sized well above a frame's command list so a
  * title that keeps up never sees this path. */
 #define GCM_FIFO_CATCHUP_BYTES 0x10000u
+/* [75x68] Com a fila em pedacos o jogo escreve o quadro seguinte enquanto este e' lido: mais de 64 KB por ler e' o normal, nao atraso, e passar direto
+ * pela marca de troca jogava fora um quadro pronto. O atraso ja' tem teto: o jogo espera se der a volta inteira (gcm_fifo_next_segment). */
+static int gcm_mostra_todos(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GCM_MOSTRA"); on = !(e && *e == '0'); }
+    return s_seg_size && on;
+}
 /* How long a self-JUMP park may stand with `put` somewhere else before the
  * drain gives up on it being patched and follows `put` instead.
  * GCM_PARK_GRACE_MS=<ms> sets it. A title that appends after the park, moves
@@ -2490,6 +2498,7 @@ void cellGcm_put_on_store(void)
  * someone does. */
 void cellGcm_fifo_kick_wait(unsigned ms)
 {
+    if (s_flip_pending && gcm_mostra_todos()) return;   /* quadro pronto: mostrar ja' */
     static int on = -1;
     if (on < 0) { const char* e = getenv("GCM_FIFO_KICK"); on = (e && *e == '0') ? 0 : 1; }
     HANDLE ev = on ? (HANDLE)cellGcm_fifo_kick_event() : NULL;
@@ -3327,7 +3336,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
              * jogo preso no callback). Excecao: o marker que termina logo
              * antes do JUMP da volta e' um frame completo que vale mostrar. */
             s_wrap_flip = (s_fifo_recycle_waiting && s_fifo_getoff == s_fifo_wrap_jmp);
-            if (!s_fifo_recycle_waiting && gcm_fifo_backlog(put, s_fifo_getoff) < GCM_FIFO_CATCHUP_BYTES)
+            if (!s_fifo_recycle_waiting && (gcm_mostra_todos() || gcm_fifo_backlog(put, s_fifo_getoff) < GCM_FIFO_CATCHUP_BYTES))
                 { why = "flip"; break; }
             continue;
         }
