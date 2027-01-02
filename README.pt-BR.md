@@ -366,9 +366,11 @@ Esta versão precisa de um console que já rode homebrew, ou do emulador Eden. T
 
 Em cada casa, na escada e na luta contra o chefe, o aviso "Pressione START P2" pisca no canto superior direito. Não é preciso recomeçar a fase.
 
-1. Aperte **Start** no segundo controle.
-2. Escolha o lutador com as setas para cima e para baixo e confirme com ✕. ○ fecha o menu.
-3. O segundo lutador entra e fica até o fim da casa. Os dois jogadores não se ferem.
+1. Aperte **Start** no segundo controle. A luta para e abre uma janela.
+2. Escolha o lutador com as setas para cima e para baixo e confirme com ✕. ○ fecha a janela. O lutador que o jogador 1 está usando não aparece na lista.
+3. O segundo lutador entra e fica até o fim da casa. Os dois jogadores não se ferem nem atravessam um ao outro.
+
+A câmera mantém os dois na tela. Quando a distância chega ao máximo que ela mostra, nenhum dos dois se afasta mais até o outro se aproximar.
 
 Se um dos dois cair, ele levanta depois de 8 segundos com metade da vida, desde que o outro continue de pé.
 
@@ -384,7 +386,7 @@ Se um dos dois cair, ele levanta depois de 8 segundos com metade da vida, desde 
 | Peixes | Seiya, Shun |
 | Salão do Mestre e a luta final | Seiya, Marin |
 
-![Dois jogadores contra o Camus](docs/screenshots/story-p2-fight.jpg)
+![Ikki e Shun contra o Shaka](docs/screenshots/story-p2-fight.jpg)
 
 O Cássius precisa do pacote com os lutadores extras, que [não está neste repositório](#o-que-dá-para-compilar-com-este-repositório).
 
@@ -420,7 +422,7 @@ O Criador de Personagens é um aplicativo para Windows que transforma um modelo 
 
 ## Pôr no jogo
 
-Funciona na **versão completa de Windows**, 75x68. Feche o jogo antes.
+Funciona na **versão completa de Windows**, 75x69. Feche o jogo antes.
 
 ![Escolha entre trocar a aparência, só skin e personagem novo](docs/screenshots/creator-save.jpg)
 

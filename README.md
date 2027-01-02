@@ -366,9 +366,11 @@ This build needs a console that already runs homebrew, or the Eden emulator. Fin
 
 In each house, on the stairs and against the boss, "Press START P2" blinks in the top right corner. There is no need to restart the stage.
 
-1. Press **Start** on the second controller.
-2. Choose a fighter with up and down, and confirm with ✕. ○ closes the menu.
-3. The second fighter joins and stays until the end of the house. The two players cannot hurt each other.
+1. Press **Start** on the second controller. The fight stops and a window opens.
+2. Choose a fighter with up and down, and confirm with ✕. ○ closes the window. The fighter player 1 is using is not on the list.
+3. The second fighter joins and stays until the end of the house. The two players cannot hurt each other or walk through each other.
+
+The camera keeps both players on screen. When they are as far apart as it can show, neither can move further away until the other comes closer.
 
 If one player falls, they get up after 8 seconds with half their health, as long as the other is still standing.
 
@@ -384,7 +386,7 @@ If one player falls, they get up after 8 seconds with half their health, as long
 | Pisces | Seiya, Shun |
 | Pope's Chamber and the final fight | Seiya, Marin |
 
-![Two players against Camus](docs/screenshots/story-p2-fight.jpg)
+![Ikki and Shun against Shaka](docs/screenshots/story-p2-fight.jpg)
 
 Cassios needs the package with the extra fighters, which is [not in this repository](#what-you-can-build-from-this-repository).
 
@@ -420,7 +422,7 @@ The Character Creator is a Windows app that turns a 3D model into a fighter or a
 
 ## Put it in the game
 
-This works on the **full Windows version**, 75x68. Close the game first.
+This works on the **full Windows version**, 75x69. Close the game first.
 
 ![Choosing between a changed look, a skin and a new fighter](docs/screenshots/creator-save.jpg)
 

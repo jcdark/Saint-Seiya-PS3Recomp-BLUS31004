@@ -32,7 +32,7 @@
 ]
 },
 "ppu_recomp_000.cpp": {
-"sha_final": "141366e1d9d7ac21",
+"sha_final": "99142f1b34692d66",
 "trocas": [
 [
 "(inicio)",
@@ -624,13 +624,13 @@
 0,
 21
 ],
-" port_vs_luta() ? 2 :",
+" port_vs_luta() || (uint32_t)ctx->gpr[3] == 2 ? 2 :",
 [
 59,
 21,
 32
 ],
-"   /* [75x24] barras de dois jogadores: partes do cosmo a 46, nao a 123 */\n"
+"   /* [75x24, 75x69] duas barras na tela: partes do cosmo a 46, nao a 123 */\n"
 ]
 }
 ]
